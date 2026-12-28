@@ -3,7 +3,7 @@ set -euo pipefail
 
 NDK="${ANDROID_NDK_HOME:?ANDROID_NDK_HOME must point to the Android NDK}"
 TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
-API="${NDK_API:-24}"
+API="${NDK_API:-28}"
 FREETYPE_VERSION="${FREETYPE_VERSION:-2.13.2}"
 DEPS_PREFIX="${DEPS_PREFIX:-$PWD/deps}"
 WORK_DIR="${WORK_DIR:-$PWD/build}"

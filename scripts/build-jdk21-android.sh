@@ -4,7 +4,7 @@ set -euo pipefail
 NDK="${ANDROID_NDK_HOME:?ANDROID_NDK_HOME must point to the Android NDK}"
 TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
 SYSROOT="$TOOLCHAIN/sysroot"
-API="${NDK_API:-24}"
+API="${NDK_API:-28}"
 TARGET="aarch64-linux-android"
 
 JDK_TAG="${JDK_TAG:-jdk-21.0.13-ga}"
@@ -19,7 +19,7 @@ SRC_DIR="$WORK_DIR/jdk21u"
 CONF_NAME="android-arm64-$DEBUG_LEVEL"
 BUILD_DIR="$SRC_DIR/build/$CONF_NAME"
 
-# Use the NDK API 24 clang toolchain directly from the NDK bin directory.
+# Use the NDK API 28 clang toolchain directly from the NDK bin directory.
 # The NDK wrapper scripts locate clang relative to their own directory, so
 # their paths must not be relocated through symlinks.
 export PATH="$TOOLCHAIN/bin:$PATH"
@@ -48,6 +48,53 @@ ELF_FILE="$SRC_DIR/src/hotspot/share/utilities/elfFile.hpp"
 if ! grep -q '^#ifndef ELF_ST_TYPE' "$ELF_FILE"; then
   sed -i 's|^#define ELF_ST_TYPE ELF64_ST_TYPE$|#ifndef ELF_ST_TYPE\n#define ELF_ST_TYPE ELF64_ST_TYPE\n#endif|' "$ELF_FILE"
 fi
+
+# HotSpot's glibc version probe uses confstr values that bionic does not define.
+python3 - "$SRC_DIR/src/hotspot/os/linux/os_linux.cpp" <<'PY'
+import sys
+
+path = sys.argv[1]
+with open(path, encoding="utf-8") as f:
+    lines = f.readlines()
+
+print("--- os_linux.cpp lines 590-630 ---")
+for n in range(589, min(630, len(lines))):
+    print(f"{n + 1}: {lines[n]}", end="")
+
+start = next((i for i, line in enumerate(lines)
+              if line.strip() == "void os::Linux::libpthread_init() {"), None)
+if start is None:
+    sys.exit("os_linux.cpp: libpthread_init not found")
+end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("}")), None)
+if end is None:
+    sys.exit("os_linux.cpp: end of libpthread_init not found")
+
+body = lines[start + 1:end]
+if any("#if !defined(__ANDROID__)" in line for line in body):
+    print("os_linux.cpp: Android libpthread patch already present")
+    sys.exit(0)
+
+first = next((i for i, line in enumerate(body)
+              if line.startswith("#if !defined(_CS_GNU_LIBC_VERSION)")), None)
+if first is None:
+    sys.exit("os_linux.cpp: glibc version check not found")
+last = max(i for i in range(first, len(body)) if body[i].startswith("#endif"))
+if last <= first:
+    sys.exit("os_linux.cpp: unexpected libpthread_init layout")
+
+body = (body[:first]
+        + ["#if !defined(__ANDROID__)\n"]
+        + body[first:last + 1]
+        + ["#else\n",
+           '  os::Linux::set_libc_version("bionic");\n',
+           '  os::Linux::set_libpthread_version("bionic");\n',
+           "#endif\n"]
+        + body[last + 1:])
+lines[start + 1:end] = body
+with open(path, "w", encoding="utf-8") as f:
+    f.writelines(lines)
+print("os_linux.cpp: wrapped glibc checks and set bionic version strings")
+PY
 
 EXTRA_FLAGS="-O2 -fPIC -D__linux__"
 EXTRA_CONFIGURE_FLAGS="${EXTRA_CONFIGURE_FLAGS:-}"
