@@ -43,7 +43,7 @@ jobs:
           sudo apt-get install -y \
             autoconf unzip zip libx11-dev libxext-dev libxrender-dev libxrandr-dev \
             libxtst-dev libxt-dev libcups2-dev libfontconfig1-dev libasound2-dev \
-            pkg-config make curl git xz-utils clang
+            pkg-config make curl git xz-utils clang fonts-dejavu-core
 
       - name: Set up Boot JDK 21
         uses: actions/setup-java@v4
@@ -88,6 +88,130 @@ jobs:
           done < <(find . -type f \( -name '*.diz' -o -name '*.debuginfo' -o -name '*.map' \) -print0)
           find bin -type f -exec chmod +x {} +
           find . -name '*.sh' -type f -exec chmod +x {} +
+
+          # Add the portable font configuration and bundle DejaVu fonts.
+          for dir in lib conf/fonts; do
+            if [ -d "$dir" ]; then
+              find "$dir" -maxdepth 1 -type f -name 'fontconfig*' -delete
+            fi
+          done
+          mkdir -p lib/fonts
+          DEJAVU_SANS="$(find /usr/share/fonts -type f -name DejaVuSans.ttf -print -quit || true)"
+          if [ -z "$DEJAVU_SANS" ]; then
+            echo "ERROR: DejaVuSans.ttf not found; fonts-dejavu-core is required" >&2
+            exit 1
+          fi
+          FONT_SRC_DIR="$(dirname "$DEJAVU_SANS")"
+          for font in DejaVuSans.ttf DejaVuSans-Bold.ttf DejaVuSerif.ttf DejaVuSansMono.ttf; do
+            if [ ! -s "$FONT_SRC_DIR/$font" ]; then
+              echo "ERROR: missing required font: $FONT_SRC_DIR/$font" >&2
+              exit 1
+            fi
+            cp -f "$FONT_SRC_DIR/$font" "lib/fonts/$font"
+          done
+
+          cat > lib/fontconfig.properties <<'FONTCONFIG_EOF'
+          version=1
+
+          # Logical font mappings for the bundled DejaVu fonts.
+          dialog.plain.latin-1=DejaVu Sans
+          dialog.bold.latin-1=DejaVu Sans Bold
+          dialog.italic.latin-1=DejaVu Sans
+          dialog.bolditalic.latin-1=DejaVu Sans Bold
+
+          sansserif.plain.latin-1=DejaVu Sans
+          sansserif.bold.latin-1=DejaVu Sans Bold
+          sansserif.italic.latin-1=DejaVu Sans
+          sansserif.bolditalic.latin-1=DejaVu Sans Bold
+
+          serif.plain.latin-1=DejaVu Serif
+          serif.bold.latin-1=DejaVu Serif
+          serif.italic.latin-1=DejaVu Serif
+          serif.bolditalic.latin-1=DejaVu Serif
+
+          monospaced.plain.latin-1=DejaVu Sans Mono
+          monospaced.bold.latin-1=DejaVu Sans Mono
+          monospaced.italic.latin-1=DejaVu Sans Mono
+          monospaced.bolditalic.latin-1=DejaVu Sans Mono
+
+          dialoginput.plain.latin-1=DejaVu Sans Mono
+          dialoginput.bold.latin-1=DejaVu Sans Mono
+          dialoginput.italic.latin-1=DejaVu Sans Mono
+          dialoginput.bolditalic.latin-1=DejaVu Sans Mono
+
+          sequence.allfonts=latin-1
+          sequence.fallback=dejavu
+
+          allfonts.dejavu=DejaVu Sans
+
+          filename.DejaVu_Sans=$JRE_LIB_FONTS/DejaVuSans.ttf
+          filename.DejaVu_Sans_Bold=$JRE_LIB_FONTS/DejaVuSans-Bold.ttf
+          filename.DejaVu_Serif=$JRE_LIB_FONTS/DejaVuSerif.ttf
+          filename.DejaVu_Sans_Mono=$JRE_LIB_FONTS/DejaVuSansMono.ttf
+          FONTCONFIG_EOF
+          cp lib/fontconfig.properties lib/fontconfig.Linux.properties
+
+          for required in \
+            lib/fontconfig.properties \
+            lib/fontconfig.Linux.properties \
+            lib/fonts/DejaVuSans.ttf \
+            lib/fonts/DejaVuSans-Bold.ttf \
+            lib/fonts/DejaVuSerif.ttf \
+            lib/fonts/DejaVuSansMono.ttf \
+            lib/security/cacerts \
+            lib/security/default.policy \
+            lib/security/blocked.certs \
+            lib/security/public_suffix_list.dat \
+            lib/tzdb.dat \
+            conf/net.properties \
+            conf/security/java.security; do
+            if [ ! -s "$STAGE_DIR/$required" ]; then
+              echo "ERROR: missing or empty required runtime file: $required" >&2
+              exit 1
+            fi
+          done
+
+          FC_CHECK_DIR="$(mktemp -d)"
+          cat > "$FC_CHECK_DIR/FontConfigCheck.java" <<'JAVA_EOF'
+          import java.io.FileInputStream;
+          import java.io.FileOutputStream;
+          import java.io.InputStream;
+          import java.io.OutputStream;
+          import java.lang.reflect.Field;
+
+          public class FontConfigCheck {
+              public static void main(String[] args) throws Exception {
+                  String properties = args[0];
+                  try (InputStream in = new FileInputStream(properties)) {
+                      sun.awt.FontConfiguration.loadProperties(in);
+                  }
+                  Class<?> fc = Class.forName("sun.awt.FontConfiguration");
+                  Field head = fc.getDeclaredField("head");
+                  head.setAccessible(true);
+                  if (head.get(null) == null) {
+                      throw new RuntimeException("Fontconfig head is null");
+                  }
+                  try (OutputStream out = new FileOutputStream(args[1])) {
+                      sun.awt.FontConfiguration.saveBinary(out);
+                  }
+                  System.out.println("FontConfiguration parsed OK: " + properties);
+              }
+          }
+          JAVA_EOF
+          JAVA_HOME="${JAVA_HOME:?JAVA_HOME must point to the Boot JDK}"
+          "$JAVA_HOME/bin/javac" \
+            --add-exports java.desktop/sun.awt=ALL-UNNAMED \
+            -d "$FC_CHECK_DIR" "$FC_CHECK_DIR/FontConfigCheck.java"
+          for config in lib/fontconfig.properties lib/fontconfig.Linux.properties; do
+            "$JAVA_HOME/bin/java" \
+              --add-exports java.desktop/sun.awt=ALL-UNNAMED \
+              --add-opens java.desktop/sun.awt=ALL-UNNAMED \
+              -Djava.awt.headless=true \
+              -cp "$FC_CHECK_DIR" FontConfigCheck \
+              "$STAGE_DIR/$config" "$FC_CHECK_DIR/fontconfig.bfc"
+          done
+          rm -rf "$FC_CHECK_DIR"
+
           OUT_TAR="$DIST/jdk21-android-arm64-${DEBUG_LEVEL}.tar.xz"
           tar -C "$STAGE_DIR" -cJf "$OUT_TAR" $(ls -A "$STAGE_DIR")
           TAR_LIST="$(tar -tJf "$OUT_TAR")"
