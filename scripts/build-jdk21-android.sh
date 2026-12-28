@@ -30,10 +30,11 @@ ln -sf "$TOOLCHAIN/bin/llvm-ranlib" "$TOOLS_DIR/$TARGET-ranlib"
 ln -sf "$TOOLCHAIN/bin/llvm-strip" "$TOOLS_DIR/$TARGET-strip"
 ln -sf "$TOOLCHAIN/bin/llvm-nm" "$TOOLS_DIR/$TARGET-nm"
 ln -sf "$TOOLCHAIN/bin/llvm-objcopy" "$TOOLS_DIR/$TARGET-objcopy"
+ln -sf "$TOOLCHAIN/bin/ld.lld" "$TOOLS_DIR/$TARGET-ld"
 export PATH="$TOOLS_DIR:$PATH"
 export CC="$TARGET-clang" CXX="$TARGET-clang++" AR="$TARGET-ar" \
   RANLIB="$TARGET-ranlib" STRIP="$TARGET-strip" NM="$TARGET-nm" \
-  OBJCOPY="$TARGET-objcopy"
+  OBJCOPY="$TARGET-objcopy" LD="$TARGET-ld"
 
 mkdir -p "$WORK_DIR"
 if [ ! -d "$SRC_DIR/.git" ]; then
@@ -51,6 +52,7 @@ EXTRA_CONFIGURE_FLAGS="${EXTRA_CONFIGURE_FLAGS:-}"
 bash configure \
   --with-conf-name="$CONF_NAME" \
   --openjdk-target="$TARGET" \
+  --with-toolchain-type=clang \
   --with-sysroot="$SYSROOT" \
   --with-boot-jdk="$JAVA_HOME" \
   --with-jvm-variants=server \
