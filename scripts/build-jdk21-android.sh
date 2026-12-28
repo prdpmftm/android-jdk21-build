@@ -229,6 +229,30 @@ with open(path, "w", encoding="utf-8") as f:
 print("ps_proc.c: handled char* strerror_r for Android")
 PY
 
+python3 - "$SRC_DIR/src/jdk.hotspot.agent/linux/native/libsaproc/elfmacros.h" <<'PY'
+import re
+import sys
+
+path = sys.argv[1]
+with open(path, encoding="utf-8") as f:
+    text = f.read()
+
+if re.search(r"^[ \t]*#ifndef[ \t]+ELF_ST_TYPE\b", text, re.M):
+    print("elfmacros.h: ELF_ST_TYPE guard already present")
+    sys.exit(0)
+
+pattern = re.compile(r"^[ \t]*#define[ \t]+ELF_ST_TYPE[ \t]+ELF64_ST_TYPE[ \t]*$", re.M)
+match = pattern.search(text)
+if match is None:
+    sys.exit("elfmacros.h: ELF_ST_TYPE ELF64_ST_TYPE definition not found")
+
+replacement = "#ifndef ELF_ST_TYPE\n" + match.group(0) + "\n#endif"
+text = text[:match.start()] + replacement + text[match.end():]
+with open(path, "w", encoding="utf-8") as f:
+    f.write(text)
+print("elfmacros.h: wrapped ELF64_ST_TYPE define")
+PY
+
 EXTRA_FLAGS="-O2 -fPIC -D__linux__"
 EXTRA_CONFIGURE_FLAGS="${EXTRA_CONFIGURE_FLAGS:-}"
 
