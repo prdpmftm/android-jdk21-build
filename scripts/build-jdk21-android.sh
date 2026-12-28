@@ -343,6 +343,41 @@ if changed:
         f.write(text)
 PY
 
+python3 - "$SRC_DIR" <<'PY'
+import sys
+from pathlib import Path
+
+src = Path(sys.argv[1])
+
+awt = src / "make/modules/java.desktop/lib/Awt2dLibraries.gmk"
+lines = awt.read_text(encoding="utf-8").splitlines(keepends=True)
+if any("-lawt_headless -ljava" in line and "LIBS_unix" in line for line in lines):
+    print("Awt2dLibraries.gmk: libfontmanager already links libawt_headless")
+else:
+    updated = False
+    for i, line in enumerate(lines):
+        if "LIBS_unix := -lawt -ljava -ljvm" in line:
+            lines[i] = line.replace("-lawt -ljava", "-lawt -lawt_headless -ljava", 1)
+            updated = True
+            break
+    if not updated:
+        sys.exit("Awt2dLibraries.gmk: libfontmanager LIBS_unix line not found")
+    awt.write_text("".join(lines), encoding="utf-8")
+    print("Awt2dLibraries.gmk: libfontmanager links libawt_headless")
+
+lib = src / "make/modules/java.desktop/Lib.gmk"
+text = lib.read_text(encoding="utf-8")
+if "# TARGETS += $(BUILD_LIBJSOUND)" in text:
+    print("Lib.gmk: libjsound already disabled")
+else:
+    old = "  TARGETS += $(BUILD_LIBJSOUND)\n"
+    if text.count(old) != 1:
+        sys.exit("Lib.gmk: expected libjsound target line not found")
+    new = "  # Android: libjsound needs ALSA, which is not available in the NDK.\n  # TARGETS += $(BUILD_LIBJSOUND)\n"
+    lib.write_text(text.replace(old, new, 1), encoding="utf-8")
+    print("Lib.gmk: disabled libjsound for Android")
+PY
+
 EXTRA_FLAGS="-O2 -fPIC -D__linux__"
 EXTRA_CONFIGURE_FLAGS="${EXTRA_CONFIGURE_FLAGS:-}"
 
@@ -351,7 +386,7 @@ EXTRA_CONFIGURE_FLAGS="${EXTRA_CONFIGURE_FLAGS:-}"
 # ahead of the NDK sysroot headers.
 DEP_INC="$WORK_DIR/dep-include"
 mkdir -p "$DEP_INC"
-for dep in alsa cups fontconfig; do
+for dep in X11 alsa cups fontconfig; do
   if [ ! -d "$DEP_INC/$dep" ]; then
     cp -R "/usr/include/$dep" "$DEP_INC/"
   fi
@@ -376,15 +411,15 @@ bash configure \
   --with-alsa-include="$DEP_INC" \
   --with-cups-include="$DEP_INC" \
   --with-fontconfig-include="$DEP_INC" \
-  --x-includes="$DEPS_PREFIX/x11/include" \
-  --x-libraries="$DEPS_PREFIX/x11/lib" \
+  --x-includes="$DEP_INC" \
+  --x-libraries="$SYSROOT/usr/lib" \
   --with-extra-cflags="$EXTRA_FLAGS" \
   --with-extra-cxxflags="$EXTRA_FLAGS" \
   --with-extra-ldflags="-L$ANDROID_STUBS_DIR/lib -Wl,--build-id=sha1 -Wl,--undefined-version" \
   --disable-warnings-as-errors \
   --disable-precompiled-headers \
   --disable-manpages \
-  --enable-headless-only=no \
+  --enable-headless-only=yes \
   CC="$CC" CXX="$CXX" AR="$AR" STRIP="$STRIP" NM="$NM" \
   OBJCOPY="$OBJCOPY" READELF="$READELF" \
   BUILD_CC=clang BUILD_CXX=clang++ \
@@ -409,48 +444,158 @@ if [ "$MODULES_SIZE" -le 52428800 ]; then
 fi
 echo "JDK image: $IMAGE_DIR (lib/modules = $MODULES_SIZE bytes)"
 
-# Fail if a JDK native library still references unresolved glibc-only or
-# HotSpot symbols; such a package builds but fails to load on Android.
-NM_TOOL="$TOOLCHAIN/bin/llvm-nm"
-LIB_DIR="$IMAGE_DIR/lib"
-REQUIRED_SOS="libjvm.so libjava.so libnet.so libnio.so libzip.so libawt.so libawt_headless.so libfontmanager.so libjimage.so libverify.so"
+# Android API 28 dlopen closure check over every shared library in the image.
+python3 - "$TOOLCHAIN" "$IMAGE_DIR" <<'PY'
+import re
+import subprocess
+import sys
+from pathlib import Path
 
-for name in $REQUIRED_SOS; do
-  if [ -z "$(find "$LIB_DIR" \( -type f -o -type l \) -name "$name" -print -quit)" ]; then
-    echo "ERROR: required native library not found: $name under $LIB_DIR" >&2
-    exit 1
-  fi
-done
+toolchain = Path(sys.argv[1])
+image_lib = Path(sys.argv[2]) / "lib"
+sys_lib_dir = toolchain / "sysroot/usr/lib/aarch64-linux-android/28"
+llvm_readelf = str(toolchain / "bin/llvm-readelf")
+llvm_nm = str(toolchain / "bin/llvm-nm")
 
-BAD_GLIBC_RE='^(__xpg_strerror_r|__fxstat|__lxstat|__xstat|__isoc99_|__libc_|__pthread_)'
-FAILED=0
+if not sys_lib_dir.is_dir():
+    sys.exit("ERROR: Android API 28 system library directory not found: " + str(sys_lib_dir))
 
-while IFS= read -r -d '' lib; do
-  NM_UNDEFINED="$("$NM_TOOL" -D -u "$lib")"
-  UNDEFINED="$(printf '%s\n' "$NM_UNDEFINED" | awk '{print $NF}')"
-  BAD_GLIBC="$(printf '%s\n' "$UNDEFINED" | grep -E "$BAD_GLIBC_RE" | grep -Ev '^__libc_current_sigrt(min|max)(@|$)' || true)"
-  if [ -n "$BAD_GLIBC" ]; then
-    echo "ERROR: $lib references glibc-only symbols:" >&2
-    printf '%s\n' "$BAD_GLIBC" >&2
-    FAILED=1
-  fi
-  if [ "$(basename "$lib")" = "libjvm.so" ]; then
-    BAD_CXX="$(printf '%s\n' "$UNDEFINED" | grep '^_Z' || true)"
-    if printf '%s\n' "$BAD_CXX" | grep -Fqx '_ZN6Thread12_thr_currentE'; then
-      echo "ERROR: Thread::_thr_current is still undefined in $lib" >&2
-    fi
-    if [ -n "$BAD_CXX" ]; then
-      echo "ERROR: $lib has undefined C++ symbols (_Z*):" >&2
-      printf '%s\n' "$BAD_CXX" >&2
-      FAILED=1
-    fi
-  fi
-done < <(find "$LIB_DIR" \( -type f -o -type l \) -name '*.so' -print0 | sort -z)
+def run_tool(args):
+    proc = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if proc.returncode != 0:
+        sys.exit("ERROR: command failed: " + " ".join(args) + ": " + proc.stderr.strip())
+    return proc.stdout
 
-if [ "$FAILED" -ne 0 ]; then
-  exit 1
-fi
-echo "Native library symbol check passed"
+def strip_version(symbol):
+    return symbol.split("@", 1)[0]
+
+def read_needed(path):
+    needed = []
+    for line in run_tool([llvm_readelf, "-d", str(path)]).splitlines():
+        match = re.search(r"\(NEEDED\).*\[(.+?)\]", line)
+        if match:
+            needed.append(match.group(1))
+    return needed
+
+def read_symbols(path):
+    defined = set()
+    strong_undefined = set()
+    for line in run_tool([llvm_nm, "-D", str(path)]).splitlines():
+        parts = line.split()
+        if len(parts) < 2:
+            continue
+        symbol_type = parts[-2]
+        if symbol_type in ("U", "w"):
+            continue
+        defined.add(strip_version(parts[-1]))
+    for line in run_tool([llvm_nm, "-D", "-u", str(path)]).splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[-2] == "U":
+            strong_undefined.add(strip_version(parts[-1]))
+    return defined, strong_undefined
+
+jdk_files = sorted(path for path in image_lib.rglob("*.so") if path.is_file())
+if not jdk_files:
+    sys.exit("ERROR: no JDK shared libraries found under " + str(image_lib))
+sys_files = sorted(path for path in sys_lib_dir.glob("*.so") if path.is_file())
+if not sys_files:
+    sys.exit("ERROR: no system libraries found under " + str(sys_lib_dir))
+
+all_files = jdk_files + sys_files
+by_name = {}
+for path in all_files:
+    by_name.setdefault(path.name, []).append(path)
+
+exports = {}
+strong_undefined = {}
+needed = {}
+for path in all_files:
+    exports[path], strong_undefined[path] = read_symbols(path)
+    needed[path] = read_needed(path)
+
+required = set([
+    "libjvm.so", "libjava.so", "libnet.so", "libnio.so", "libzip.so",
+    "libawt.so", "libawt_headless.so", "libfontmanager.so",
+    "libjimage.so", "libverify.so",
+])
+jdk_names = set(path.name for path in jdk_files)
+missing_required = sorted(required - jdk_names)
+
+missing_deps = []
+for path in jdk_files:
+    for dep in needed[path]:
+        if dep not in by_name:
+            missing_deps.append((str(path.relative_to(image_lib)), dep))
+
+def closure_exports(path):
+    seen = set()
+    stack = [path]
+    result = set()
+    while stack:
+        current = stack.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        result.update(exports.get(current, set()))
+        for dep in needed.get(current, []):
+            for dep_path in by_name.get(dep, []):
+                if dep_path not in seen:
+                    stack.append(dep_path)
+    return result
+
+missing_symbols = {}
+for path in jdk_files:
+    available = closure_exports(path)
+    missing = strong_undefined[path] - available
+    if missing:
+        missing_symbols[str(path.relative_to(image_lib))] = sorted(missing)
+
+glibc_pattern = re.compile(r"^(__xpg_strerror_r|__fxstat|__lxstat|__xstat|__isoc99_|__libc_|__pthread_)")
+glibc_whitelist = set(["__libc_current_sigrtmin", "__libc_current_sigrtmax"])
+bad_glibc = {}
+jvm_undefined_cxx = set()
+for path in jdk_files:
+    for symbol in strong_undefined[path]:
+        if glibc_pattern.match(symbol) and symbol not in glibc_whitelist:
+            bad_glibc.setdefault(str(path.relative_to(image_lib)), set()).add(symbol)
+        if path.name == "libjvm.so" and symbol.startswith("_Z"):
+            jvm_undefined_cxx.add(symbol)
+bad_glibc = dict((path, sorted(symbols)) for path, symbols in bad_glibc.items())
+
+failed = False
+if missing_required:
+    failed = True
+    print("ERROR: required JDK libraries missing:", file=sys.stderr)
+    for name in missing_required:
+        print("  " + name, file=sys.stderr)
+if missing_deps:
+    failed = True
+    print("ERROR: unresolved DT_NEEDED libraries:", file=sys.stderr)
+    for path, dep in missing_deps:
+        print("  " + path + ": " + dep, file=sys.stderr)
+if missing_symbols:
+    failed = True
+    print("ERROR: undefined symbols not found in the DT_NEEDED closure:", file=sys.stderr)
+    for path in sorted(missing_symbols):
+        print("  " + path + ":", file=sys.stderr)
+        for symbol in missing_symbols[path]:
+            print("    " + symbol, file=sys.stderr)
+if bad_glibc:
+    failed = True
+    print("ERROR: glibc-only symbols still referenced:", file=sys.stderr)
+    for path in sorted(bad_glibc):
+        print("  " + path + ":", file=sys.stderr)
+        for symbol in bad_glibc[path]:
+            print("    " + symbol, file=sys.stderr)
+if jvm_undefined_cxx:
+    failed = True
+    print("ERROR: libjvm.so has undefined C++ symbols:", file=sys.stderr)
+    for symbol in sorted(jvm_undefined_cxx):
+        print("  " + symbol, file=sys.stderr)
+if failed:
+    sys.exit(1)
+print("Android API 28 dlopen closure check passed: " + str(len(jdk_files)) + " JDK libraries, " + str(len(sys_files)) + " system libraries")
+PY
 
 if [ -n "${GITHUB_ENV:-}" ]; then
   {
