@@ -68,8 +68,6 @@ bash configure \
   --disable-warnings-as-errors \
   --disable-precompiled-headers \
   --disable-manpages \
-  --disable-lto \
-  --disable-bolt \
   --enable-headless-only=no \
   $EXTRA_CONFIGURE_FLAGS
 
