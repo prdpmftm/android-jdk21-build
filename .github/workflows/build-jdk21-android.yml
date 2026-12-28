@@ -18,7 +18,7 @@ on:
           - fastdebug
 
 permissions:
-  contents: read
+  contents: write
 
 env:
   ANDROID_NDK_HOME: ${{ github.workspace }}/android-ndk-r26d
@@ -227,6 +227,8 @@ jobs:
           done
           cp "$JDK_IMAGE_DIR/release" "$SYMBOLS/release"
           tar -czf "$DIST/jdk21-android-arm64-${DEBUG_LEVEL}-symbols.tar.gz" -C "$STAGE" symbols
+          (cd "$DIST" && sha256sum "jdk21-android-arm64-${DEBUG_LEVEL}.tar.xz" \
+            "jdk21-android-arm64-${DEBUG_LEVEL}-symbols.tar.gz" > SHA256SUMS.txt)
           rm -rf "$STAGE"
           ls -lh "$DIST"
 
@@ -245,6 +247,43 @@ jobs:
           path: dist/jdk21-android-arm64-${{ inputs.debug_level }}-symbols.tar.gz
           retention-days: 14
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          BUILD_DATE="$(TZ=Asia/Shanghai date +%Y-%m-%d)"
+          BUILD_TAG="$(TZ=Asia/Shanghai date +%Y%m%d)"
+          TAG="${JDK_TAG}-android-arm64-${BUILD_TAG}-${GITHUB_RUN_NUMBER}"
+          NOTES_FILE="${RUNNER_TEMP:-/tmp}/release-notes.md"
+          : "${JDK_RELEASE_FILE:?JDK_RELEASE_FILE is not set}"
+          {
+            echo "## OpenJDK 21 Android arm64"
+            echo ""
+            echo "- JDK tag: ${JDK_TAG}"
+            echo "- Build date: ${BUILD_DATE}"
+            echo "- Debug level: ${DEBUG_LEVEL}"
+            echo "- Workflow run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo ""
+            echo "### images/jdk/release"
+            echo '```'
+            cat "$JDK_RELEASE_FILE"
+            echo '```'
+            echo ""
+            echo "### SHA256"
+            echo '```'
+            cat dist/SHA256SUMS.txt
+            echo '```'
+          } > "$NOTES_FILE"
+          gh release create "$TAG" \
+            "dist/jdk21-android-arm64-${DEBUG_LEVEL}.tar.xz" \
+            "dist/jdk21-android-arm64-${DEBUG_LEVEL}-symbols.tar.gz" \
+            "dist/SHA256SUMS.txt" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "OpenJDK 21 Android arm64 ${JDK_TAG} (${DEBUG_LEVEL}, ${BUILD_DATE})" \
+            --notes-file "$NOTES_FILE"
 
       - name: Write build summary
         if: always()
