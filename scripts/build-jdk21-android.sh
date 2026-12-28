@@ -253,7 +253,41 @@ with open(path, "w", encoding="utf-8") as f:
 print("elfmacros.h: wrapped ELF64_ST_TYPE define")
 PY
 
-EXTRA_FLAGS="-O2 -fPIC -D__linux__ -DUSE_LIBRARY_BASED_TLS_ONLY"
+python3 - "$SRC_DIR" <<'PY'
+import sys
+from pathlib import Path
+
+src = Path(sys.argv[1])
+helper = src / "src/hotspot/os_cpu/linux_aarch64/javaThread_linux_aarch64.hpp"
+asm = src / "src/hotspot/os_cpu/linux_aarch64/threadLS_linux_aarch64.S"
+
+text = helper.read_text(encoding="utf-8")
+old = "  static Thread *aarch64_get_thread_helper();\n"
+new = ("  static Thread *aarch64_get_thread_helper()\n"
+       "#ifndef __ANDROID__\n"
+       "  ;\n"
+       "#else\n"
+       "  {\n"
+       "    return Thread::current();\n"
+       "  }\n"
+       "#endif\n")
+if new in text:
+    print("javaThread_linux_aarch64.hpp: Android helper patch already present")
+elif old in text:
+    helper.write_text(text.replace(old, new, 1), encoding="utf-8")
+    print("javaThread_linux_aarch64.hpp: use Thread::current() helper on Android")
+else:
+    sys.exit("javaThread_linux_aarch64.hpp: expected declaration not found")
+
+asm_text = asm.read_text(encoding="utf-8")
+if "#ifndef __ANDROID__" in asm_text:
+    print("threadLS_linux_aarch64.S: Android guard already present")
+else:
+    asm.write_text("#ifndef __ANDROID__\n" + asm_text + "\n#endif\n", encoding="utf-8")
+    print("threadLS_linux_aarch64.S: excluded on Android")
+PY
+
+EXTRA_FLAGS="-O2 -fPIC -D__linux__"
 EXTRA_CONFIGURE_FLAGS="${EXTRA_CONFIGURE_FLAGS:-}"
 
 # Stage only the desktop headers needed by the build. Copying the individual
