@@ -66,6 +66,9 @@ jobs:
         env:
           FREETYPE_VERSION: "2.13.2"
 
+      - name: Build X11 stub libraries for Android arm64
+        run: bash scripts/build-x11-stubs-android.sh
+
       - name: Build OpenJDK 21 for Android arm64
         run: bash scripts/build-jdk21-android.sh
 

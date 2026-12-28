@@ -43,6 +43,12 @@ echo "OpenJDK commit: $JDK_COMMIT"
 
 cd "$SRC_DIR"
 
+# Work around the ELF_ST_TYPE macro loop in elfSymbolTable on this cross build.
+ELF_FILE="$SRC_DIR/src/hotspot/share/utilities/elfFile.hpp"
+if ! grep -q '^#ifndef ELF_ST_TYPE' "$ELF_FILE"; then
+  sed -i 's|^#define ELF_ST_TYPE ELF64_ST_TYPE$|#ifndef ELF_ST_TYPE\n#define ELF_ST_TYPE ELF64_ST_TYPE\n#endif|' "$ELF_FILE"
+fi
+
 EXTRA_FLAGS="-O2 -fPIC -D__linux__"
 EXTRA_CONFIGURE_FLAGS="${EXTRA_CONFIGURE_FLAGS:-}"
 
@@ -51,7 +57,7 @@ EXTRA_CONFIGURE_FLAGS="${EXTRA_CONFIGURE_FLAGS:-}"
 # ahead of the NDK sysroot headers.
 DEP_INC="$WORK_DIR/dep-include"
 mkdir -p "$DEP_INC"
-for dep in X11 alsa cups fontconfig; do
+for dep in alsa cups fontconfig; do
   if [ ! -d "$DEP_INC/$dep" ]; then
     cp -R "/usr/include/$dep" "$DEP_INC/"
   fi
@@ -63,6 +69,7 @@ bash configure \
   --with-toolchain-type=clang \
   --with-sysroot="$SYSROOT" \
   --with-boot-jdk="$JAVA_HOME" \
+  --with-build-jdk="$JAVA_HOME" \
   --with-jvm-variants=server \
   --with-debug-level="$DEBUG_LEVEL" \
   --with-native-debug-symbols=external \
@@ -75,15 +82,15 @@ bash configure \
   --with-alsa-include="$DEP_INC" \
   --with-cups-include="$DEP_INC" \
   --with-fontconfig-include="$DEP_INC" \
-  --x-includes="$DEP_INC" \
-  --x-libraries="$SYSROOT/usr/lib" \
+  --x-includes="$DEPS_PREFIX/x11/include" \
+  --x-libraries="$DEPS_PREFIX/x11/lib" \
   --with-extra-cflags="$EXTRA_FLAGS" \
   --with-extra-cxxflags="$EXTRA_FLAGS" \
   --with-extra-ldflags="-Wl,--build-id=sha1 -Wl,--undefined-version" \
   --disable-warnings-as-errors \
   --disable-precompiled-headers \
   --disable-manpages \
-  --enable-headless-only=yes \
+  --enable-headless-only=no \
   CC="$CC" CXX="$CXX" AR="$AR" STRIP="$STRIP" NM="$NM" \
   OBJCOPY="$OBJCOPY" READELF="$READELF" \
   BUILD_CC=clang BUILD_CXX=clang++ \
