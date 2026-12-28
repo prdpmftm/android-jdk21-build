@@ -62,13 +62,17 @@ bash configure \
   --with-libpng=bundled \
   --with-lcms=bundled \
   --with-zlib=bundled \
+  --with-alsa-include=/usr/include \
+  --with-cups-include=/usr/include \
+  --with-fontconfig-include=/usr/include \
+  --x-includes=/usr/include \
   --with-extra-cflags="$EXTRA_FLAGS" \
   --with-extra-cxxflags="$EXTRA_FLAGS" \
   --with-extra-ldflags="-Wl,--build-id=sha1" \
   --disable-warnings-as-errors \
   --disable-precompiled-headers \
   --disable-manpages \
-  --enable-headless-only=no \
+  --enable-headless-only=yes \
   CC="$CC" CXX="$CXX" AR="$AR" STRIP="$STRIP" NM="$NM" \
   OBJCOPY="$OBJCOPY" READELF="$READELF" \
   BUILD_CC=clang BUILD_CXX=clang++ \
