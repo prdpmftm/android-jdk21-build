@@ -79,8 +79,10 @@ jobs:
           rm -rf "$DIST"
           mkdir -p "$DIST"
           STAGE="$(mktemp -d)"
-          cp -a "$JDK_IMAGE_DIR" "$STAGE/jdk"
-          cd "$STAGE/jdk"
+          STAGE_DIR="$STAGE/jdk"
+          mkdir -p "$STAGE_DIR"
+          cp -a "$JDK_IMAGE_DIR/." "$STAGE_DIR/"
+          cd "$STAGE_DIR"
           SYMBOLS="$STAGE/symbols"
           mkdir -p "$SYMBOLS"
           while IFS= read -r -d '' f; do
@@ -89,7 +91,19 @@ jobs:
           done < <(find . -type f \( -name '*.diz' -o -name '*.debuginfo' -o -name '*.map' \) -print0)
           find bin -type f -exec chmod +x {} +
           find . -name '*.sh' -type f -exec chmod +x {} +
-          tar -cJf "$DIST/jdk21-android-arm64-${DEBUG_LEVEL}.tar.xz" -C "$STAGE" jdk
+          OUT_TAR="$DIST/jdk21-android-arm64-${DEBUG_LEVEL}.tar.xz"
+          tar -C "$STAGE_DIR" -cJf "$OUT_TAR" $(ls -A "$STAGE_DIR")
+          TAR_LIST="$(tar -tJf "$OUT_TAR")"
+          if grep -q '^\./' <<<"$TAR_LIST"; then
+            echo "ERROR: archive entries must not start with ./" >&2
+            exit 1
+          fi
+          for required in bin/java lib/server/libjvm.so lib/modules release; do
+            if ! grep -Fxq "$required" <<<"$TAR_LIST"; then
+              echo "ERROR: missing required entry $required in runtime archive" >&2
+              exit 1
+            fi
+          done
           cp "$JDK_IMAGE_DIR/release" "$SYMBOLS/release"
           tar -czf "$DIST/jdk21-android-arm64-${DEBUG_LEVEL}-symbols.tar.gz" -C "$STAGE" symbols
           rm -rf "$STAGE"
