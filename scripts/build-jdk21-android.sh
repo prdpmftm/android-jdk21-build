@@ -149,6 +149,29 @@ if changed:
     print("os_linux.cpp: Android patches applied")
 PY
 
+python3 - "$SRC_DIR/src/java.base/unix/native/libnet/net_util_md.h" <<'PY'
+import sys
+
+path = sys.argv[1]
+with open(path, encoding="utf-8") as f:
+    lines = f.readlines()
+
+if any(line.strip() == "#include <netinet/in.h>" for line in lines):
+    print("net_util_md.h: netinet/in.h already included")
+    sys.exit(0)
+
+for i, line in enumerate(lines):
+    if line.strip() == "#include <sys/socket.h>":
+        lines.insert(i + 1, "#include <netinet/in.h>\n")
+        break
+else:
+    sys.exit("net_util_md.h: sys/socket.h include not found")
+
+with open(path, "w", encoding="utf-8") as f:
+    f.writelines(lines)
+print("net_util_md.h: added #include <netinet/in.h>")
+PY
+
 EXTRA_FLAGS="-O2 -fPIC -D__linux__"
 EXTRA_CONFIGURE_FLAGS="${EXTRA_CONFIGURE_FLAGS:-}"
 
