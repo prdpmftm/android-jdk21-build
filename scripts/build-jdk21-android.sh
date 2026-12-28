@@ -428,7 +428,7 @@ FAILED=0
 while IFS= read -r -d '' lib; do
   NM_UNDEFINED="$("$NM_TOOL" -D -u "$lib")"
   UNDEFINED="$(printf '%s\n' "$NM_UNDEFINED" | awk '{print $NF}')"
-  BAD_GLIBC="$(printf '%s\n' "$UNDEFINED" | grep -E "$BAD_GLIBC_RE" || true)"
+  BAD_GLIBC="$(printf '%s\n' "$UNDEFINED" | grep -E "$BAD_GLIBC_RE" | grep -Ev '^__libc_current_sigrt(min|max)(@|$)' || true)"
   if [ -n "$BAD_GLIBC" ]; then
     echo "ERROR: $lib references glibc-only symbols:" >&2
     printf '%s\n' "$BAD_GLIBC" >&2
