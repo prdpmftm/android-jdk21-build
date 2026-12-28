@@ -1,0 +1,134 @@
+name: Build OpenJDK 21 for Android arm64
+
+on:
+  workflow_dispatch:
+    inputs:
+      jdk_tag:
+        description: "OpenJDK 21 tag to build"
+        required: true
+        default: "jdk-21.0.13-ga"
+        type: string
+      debug_level:
+        description: "Build debug level"
+        required: true
+        default: "release"
+        type: choice
+        options:
+          - release
+          - fastdebug
+
+permissions:
+  contents: read
+
+env:
+  ANDROID_NDK_HOME: ${{ github.workspace }}/android-ndk-r26d
+  DEPS_PREFIX: ${{ github.workspace }}/deps
+  WORK_DIR: ${{ github.workspace }}/build
+  NDK_VERSION: r26d
+  NDK_API: "24"
+  JDK_TAG: ${{ inputs.jdk_tag }}
+  DEBUG_LEVEL: ${{ inputs.debug_level }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 720
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            autoconf unzip zip libx11-dev libxext-dev libxrender-dev libxrandr-dev \
+            libxtst-dev libxt-dev libcups2-dev libfontconfig1-dev libasound2-dev \
+            pkg-config make curl git xz-utils
+
+      - name: Set up Boot JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          architecture: x64
+
+      - name: Install Android NDK r26d
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 -o /tmp/android-ndk-r26d-linux.zip \
+            https://dl.google.com/android/repository/android-ndk-r26d-linux.zip
+          unzip -q /tmp/android-ndk-r26d-linux.zip -d "$GITHUB_WORKSPACE"
+          rm -f /tmp/android-ndk-r26d-linux.zip
+          test -x "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android${NDK_API}-clang"
+
+      - name: Build FreeType 2.13.2 for Android arm64
+        run: bash scripts/build-freetype-android.sh
+        env:
+          FREETYPE_VERSION: "2.13.2"
+
+      - name: Build OpenJDK 21 for Android arm64
+        run: bash scripts/build-jdk21-android.sh
+
+      - name: Package runtime and symbols
+        run: |
+          set -euo pipefail
+          DIST="$GITHUB_WORKSPACE/dist"
+          rm -rf "$DIST"
+          mkdir -p "$DIST"
+          STAGE="$(mktemp -d)"
+          cp -a "$JDK_IMAGE_DIR" "$STAGE/jdk"
+          cd "$STAGE/jdk"
+          SYMBOLS="$STAGE/symbols"
+          mkdir -p "$SYMBOLS"
+          while IFS= read -r -d '' f; do
+            mkdir -p "$SYMBOLS/$(dirname "$f")"
+            mv "$f" "$SYMBOLS/$f"
+          done < <(find . -type f \( -name '*.diz' -o -name '*.debuginfo' -o -name '*.map' \) -print0)
+          find bin -type f -exec chmod +x {} +
+          find . -name '*.sh' -type f -exec chmod +x {} +
+          tar -cJf "$DIST/jdk21-android-arm64-${DEBUG_LEVEL}.tar.xz" -C "$STAGE" jdk
+          cp "$JDK_IMAGE_DIR/release" "$SYMBOLS/release"
+          tar -czf "$DIST/jdk21-android-arm64-${DEBUG_LEVEL}-symbols.tar.gz" -C "$STAGE" symbols
+          rm -rf "$STAGE"
+          ls -lh "$DIST"
+
+      - name: Upload runtime
+        uses: actions/upload-artifact@v4
+        with:
+          name: jdk21-android-arm64-${{ inputs.debug_level }}
+          path: dist/jdk21-android-arm64-${{ inputs.debug_level }}.tar.xz
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload symbols
+        uses: actions/upload-artifact@v4
+        with:
+          name: jdk21-android-arm64-${{ inputs.debug_level }}-symbols
+          path: dist/jdk21-android-arm64-${{ inputs.debug_level }}-symbols.tar.gz
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Write build summary
+        if: always()
+        run: |
+          {
+            echo "## OpenJDK 21 Android arm64"
+            echo ""
+            echo "- commit: \`${JDK_COMMIT:-unknown}\`"
+            echo "- jdk_tag: \`${JDK_TAG}\`"
+            echo "- debug_level: \`${DEBUG_LEVEL}\`"
+            echo "- NDK: \`${NDK_VERSION}\`"
+            echo ""
+            echo "### images/jdk/release"
+            echo '```'
+            if [ -n "${JDK_RELEASE_FILE:-}" ] && [ -f "$JDK_RELEASE_FILE" ]; then
+              cat "$JDK_RELEASE_FILE"
+            else
+              echo "(release file not found)"
+            fi
+            echo '```'
+            echo "### dist/"
+            echo '```'
+            if [ -d dist ]; then ls -lh dist/; else echo "(dist not found)"; fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
