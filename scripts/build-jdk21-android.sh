@@ -287,6 +287,62 @@ else:
     print("threadLS_linux_aarch64.S: excluded on Android")
 PY
 
+python3 - "$SRC_DIR/src/java.base/unix/native/libjava/jni_util_md.c" <<'PY'
+import sys
+
+path = sys.argv[1]
+with open(path, encoding="utf-8") as f:
+    text = f.read()
+
+changed = False
+if "!defined(__ANDROID__)" in text:
+    print("jni_util_md.c: Android guard already present")
+elif "#if defined(LINUX) && (defined(_GNU_SOURCE) ||" in text:
+    text = text.replace(
+        "#if defined(LINUX) && (defined(_GNU_SOURCE) ||",
+        "#if defined(LINUX) && !defined(__ANDROID__) && (defined(_GNU_SOURCE) ||",
+        1,
+    )
+    changed = True
+    print("jni_util_md.c: excluded __xpg_strerror_r on Android")
+else:
+    sys.exit("jni_util_md.c: expected glibc strerror_r guard not found")
+
+old_get = ("JNIEXPORT int JNICALL\n"
+           "getErrorString(int err, char *buf, size_t len)\n"
+           "{\n"
+           "    if (err == 0 || len < 1) return 0;\n"
+           "    return strerror_r(err, buf, len);\n"
+           "}\n")
+new_get = ("JNIEXPORT int JNICALL\n"
+           "getErrorString(int err, char *buf, size_t len)\n"
+           "{\n"
+           "    if (err == 0 || len < 1) return 0;\n"
+           "#if defined(__ANDROID__)\n"
+           "    char* msg = strerror_r(err, buf, len);\n"
+           "    if (msg != buf) {\n"
+           "        strncpy(buf, msg, len - 1);\n"
+           "        buf[len - 1] = 0;\n"
+           "    }\n"
+           "    return 0;\n"
+           "#else\n"
+           "    return strerror_r(err, buf, len);\n"
+           "#endif\n"
+           "}\n")
+if new_get in text:
+    print("jni_util_md.c: Android getErrorString patch already present")
+elif old_get in text:
+    text = text.replace(old_get, new_get, 1)
+    changed = True
+    print("jni_util_md.c: use bionic strerror_r in getErrorString")
+else:
+    sys.exit("jni_util_md.c: expected getErrorString not found")
+
+if changed:
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+PY
+
 EXTRA_FLAGS="-O2 -fPIC -D__linux__"
 EXTRA_CONFIGURE_FLAGS="${EXTRA_CONFIGURE_FLAGS:-}"
 
@@ -353,21 +409,48 @@ if [ "$MODULES_SIZE" -le 52428800 ]; then
 fi
 echo "JDK image: $IMAGE_DIR (lib/modules = $MODULES_SIZE bytes)"
 
-# Fail if libjvm.so still references unresolved C++ symbols such as
-# Thread::_thr_current; those break dlopen on Android.
+# Fail if a JDK native library still references unresolved glibc-only or
+# HotSpot symbols; such a package builds but fails to load on Android.
 NM_TOOL="$TOOLCHAIN/bin/llvm-nm"
-LIBJVM="$IMAGE_DIR/lib/server/libjvm.so"
-NM_UNDEFINED="$("$NM_TOOL" -D -u "$LIBJVM")"
-UNDEFINED_CXX="$(printf '%s\n' "$NM_UNDEFINED" | awk '{print $NF}' | grep '^_Z' || true)"
-if printf '%s\n' "$UNDEFINED_CXX" | grep -Fqx '_ZN6Thread12_thr_currentE'; then
-  echo "ERROR: Thread::_thr_current is still undefined in $LIBJVM" >&2
-fi
-if [ -n "$UNDEFINED_CXX" ]; then
-  echo "ERROR: $LIBJVM has undefined C++ symbols (_Z*):" >&2
-  printf '%s\n' "$UNDEFINED_CXX" >&2
+LIB_DIR="$IMAGE_DIR/lib"
+REQUIRED_SOS="libjvm.so libjava.so libnet.so libnio.so libzip.so libawt.so libawt_headless.so libfontmanager.so libjimage.so libverify.so"
+
+for name in $REQUIRED_SOS; do
+  if [ -z "$(find "$LIB_DIR" \( -type f -o -type l \) -name "$name" -print -quit)" ]; then
+    echo "ERROR: required native library not found: $name under $LIB_DIR" >&2
+    exit 1
+  fi
+done
+
+BAD_GLIBC_RE='^(__xpg_strerror_r|__fxstat|__lxstat|__xstat|__isoc99_|__libc_|__pthread_)'
+FAILED=0
+
+while IFS= read -r -d '' lib; do
+  NM_UNDEFINED="$("$NM_TOOL" -D -u "$lib")"
+  UNDEFINED="$(printf '%s\n' "$NM_UNDEFINED" | awk '{print $NF}')"
+  BAD_GLIBC="$(printf '%s\n' "$UNDEFINED" | grep -E "$BAD_GLIBC_RE" || true)"
+  if [ -n "$BAD_GLIBC" ]; then
+    echo "ERROR: $lib references glibc-only symbols:" >&2
+    printf '%s\n' "$BAD_GLIBC" >&2
+    FAILED=1
+  fi
+  if [ "$(basename "$lib")" = "libjvm.so" ]; then
+    BAD_CXX="$(printf '%s\n' "$UNDEFINED" | grep '^_Z' || true)"
+    if printf '%s\n' "$BAD_CXX" | grep -Fqx '_ZN6Thread12_thr_currentE'; then
+      echo "ERROR: Thread::_thr_current is still undefined in $lib" >&2
+    fi
+    if [ -n "$BAD_CXX" ]; then
+      echo "ERROR: $lib has undefined C++ symbols (_Z*):" >&2
+      printf '%s\n' "$BAD_CXX" >&2
+      FAILED=1
+    fi
+  fi
+done < <(find "$LIB_DIR" \( -type f -o -type l \) -name '*.so' -print0 | sort -z)
+
+if [ "$FAILED" -ne 0 ]; then
   exit 1
 fi
-echo "libjvm.so undefined C++ symbol check passed"
+echo "Native library symbol check passed"
 
 if [ -n "${GITHUB_ENV:-}" ]; then
   {
