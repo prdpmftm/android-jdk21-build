@@ -43,7 +43,7 @@ echo "OpenJDK commit: $JDK_COMMIT"
 
 cd "$SRC_DIR"
 
-EXTRA_FLAGS="-O2 -fPIC -D__ANDROID_API__=$API -D__linux__"
+EXTRA_FLAGS="-O2 -fPIC -D__linux__"
 EXTRA_CONFIGURE_FLAGS="${EXTRA_CONFIGURE_FLAGS:-}"
 
 # Stage only the desktop headers needed by the build. Copying the individual
@@ -79,7 +79,7 @@ bash configure \
   --x-libraries="$SYSROOT/usr/lib" \
   --with-extra-cflags="$EXTRA_FLAGS" \
   --with-extra-cxxflags="$EXTRA_FLAGS" \
-  --with-extra-ldflags="-Wl,--build-id=sha1" \
+  --with-extra-ldflags="-Wl,--build-id=sha1 -Wl,--undefined-version" \
   --disable-warnings-as-errors \
   --disable-precompiled-headers \
   --disable-manpages \
