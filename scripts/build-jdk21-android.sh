@@ -46,6 +46,17 @@ cd "$SRC_DIR"
 EXTRA_FLAGS="-O2 -fPIC -D__ANDROID_API__=$API -D__linux__"
 EXTRA_CONFIGURE_FLAGS="${EXTRA_CONFIGURE_FLAGS:-}"
 
+# Stage only the desktop headers needed by the build. Copying the individual
+# directories avoids adding /usr/include, which would put host glibc headers
+# ahead of the NDK sysroot headers.
+DEP_INC="$WORK_DIR/dep-include"
+mkdir -p "$DEP_INC"
+for dep in X11 alsa cups fontconfig; do
+  if [ ! -d "$DEP_INC/$dep" ]; then
+    cp -R "/usr/include/$dep" "$DEP_INC/"
+  fi
+done
+
 bash configure \
   --with-conf-name="$CONF_NAME" \
   --openjdk-target="$TARGET" \
@@ -61,10 +72,11 @@ bash configure \
   --with-libpng=bundled \
   --with-lcms=bundled \
   --with-zlib=bundled \
-  --with-alsa-include=/usr/include \
-  --with-cups-include=/usr/include \
-  --with-fontconfig-include=/usr/include \
-  --x-includes=/usr/include \
+  --with-alsa-include="$DEP_INC" \
+  --with-cups-include="$DEP_INC" \
+  --with-fontconfig-include="$DEP_INC" \
+  --x-includes="$DEP_INC" \
+  --x-libraries="$SYSROOT/usr/lib" \
   --with-extra-cflags="$EXTRA_FLAGS" \
   --with-extra-cxxflags="$EXTRA_FLAGS" \
   --with-extra-ldflags="-Wl,--build-id=sha1" \
