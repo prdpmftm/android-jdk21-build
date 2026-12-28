@@ -33,6 +33,19 @@ export OBJCOPY="$TOOLCHAIN/bin/llvm-objcopy"
 export READELF="$TOOLCHAIN/bin/llvm-readelf"
 export LD="$TOOLCHAIN/bin/ld.lld"
 
+# bionic provides pthread/librt in libc; empty static archives let the linker
+# resolve -lpthread and -lrt without adding DT_NEEDED entries.
+ANDROID_STUBS_DIR="$DEPS_PREFIX/android-stubs"
+mkdir -p "$ANDROID_STUBS_DIR/lib"
+printf 'void __android_libc_stub(void) {}\n' > "$ANDROID_STUBS_DIR/empty.c"
+"$TOOLCHAIN/bin/aarch64-linux-android${API}-clang" -c -fPIC \
+  "$ANDROID_STUBS_DIR/empty.c" -o "$ANDROID_STUBS_DIR/empty.o"
+for lib in pthread rt; do
+  rm -f "$ANDROID_STUBS_DIR/lib/lib${lib}.a"
+  "$TOOLCHAIN/bin/llvm-ar" rcs "$ANDROID_STUBS_DIR/lib/lib${lib}.a" \
+    "$ANDROID_STUBS_DIR/empty.o"
+done
+
 mkdir -p "$WORK_DIR"
 if [ ! -d "$SRC_DIR/.git" ]; then
   rm -rf "$SRC_DIR"
@@ -173,7 +186,7 @@ bash configure \
   --x-libraries="$DEPS_PREFIX/x11/lib" \
   --with-extra-cflags="$EXTRA_FLAGS" \
   --with-extra-cxxflags="$EXTRA_FLAGS" \
-  --with-extra-ldflags="-Wl,--build-id=sha1 -Wl,--undefined-version" \
+  --with-extra-ldflags="-L$ANDROID_STUBS_DIR/lib -Wl,--build-id=sha1 -Wl,--undefined-version" \
   --disable-warnings-as-errors \
   --disable-precompiled-headers \
   --disable-manpages \
