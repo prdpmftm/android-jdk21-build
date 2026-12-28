@@ -7,7 +7,7 @@ SYSROOT="$TOOLCHAIN/sysroot"
 API="${NDK_API:-28}"
 TARGET="aarch64-linux-android"
 
-JDK_TAG="${JDK_TAG:-jdk-21.0.13-ga}"
+JDK_TAG="${JDK_TAG:-jdk-21.0.13.1-ga}"
 DEBUG_LEVEL="${DEBUG_LEVEL:-release}"
 DEPS_PREFIX="${DEPS_PREFIX:-$PWD/deps}"
 WORK_DIR="${WORK_DIR:-$PWD/build}"
@@ -378,7 +378,7 @@ else:
     print("Lib.gmk: disabled libjsound for Android")
 PY
 
-EXTRA_FLAGS="-O2 -fPIC -D__linux__"
+EXTRA_FLAGS="-fPIC -D__linux__"
 EXTRA_CONFIGURE_FLAGS="${EXTRA_CONFIGURE_FLAGS:-}"
 BUILD_DATE="$(TZ=Asia/Shanghai date +%Y-%m-%d)"
 BUILD_TAG="$(TZ=Asia/Shanghai date +%Y%m%d)"
@@ -403,6 +403,7 @@ bash configure \
   --with-version-date="$BUILD_DATE" \
   --with-version-pre="" \
   --with-version-opt="android-$BUILD_TAG" \
+  --with-version-build="${GITHUB_RUN_NUMBER:-1}" \
   --with-build-jdk="$JAVA_HOME" \
   --with-jvm-variants=server \
   --with-debug-level="$DEBUG_LEVEL" \
@@ -420,7 +421,7 @@ bash configure \
   --x-libraries="$SYSROOT/usr/lib" \
   --with-extra-cflags="$EXTRA_FLAGS" \
   --with-extra-cxxflags="$EXTRA_FLAGS" \
-  --with-extra-ldflags="-L$ANDROID_STUBS_DIR/lib -Wl,--build-id=sha1 -Wl,--undefined-version" \
+  --with-extra-ldflags="-L$ANDROID_STUBS_DIR/lib -Wl,--build-id=sha1 -Wl,--undefined-version -Wl,-z,max-page-size=16384" \
   --disable-warnings-as-errors \
   --disable-precompiled-headers \
   --disable-manpages \
@@ -431,6 +432,22 @@ bash configure \
   $EXTRA_CONFIGURE_FLAGS
 
 cd "$BUILD_DIR"
+
+# Keep ZGC (including JDK 21 generational ZGC support) and C2 enabled.
+for feature in compiler2 zgc; do
+  if ! awk -v feature="$feature" -F':=' '
+    /^[[:space:]]*JVM_FEATURES_server[[:space:]]*:=/ {
+      n = split($2, a, /[[:space:]]+/)
+      for (i = 1; i <= n; i++) if (a[i] == feature) found = 1
+    }
+    END { exit(found ? 0 : 1) }
+  ' "$BUILD_DIR/spec.gmk"; then
+    echo "ERROR: required server JVM feature '$feature' is not enabled" >&2
+    exit 1
+  fi
+done
+echo "JVM features verified: C2 and ZGC enabled"
+
 make images JOBS="$JOBS"
 
 IMAGE_DIR="$BUILD_DIR/images/jdk"
@@ -449,6 +466,30 @@ if [ "$MODULES_SIZE" -le 52428800 ]; then
 fi
 echo "JDK image: $IMAGE_DIR (lib/modules = $MODULES_SIZE bytes)"
 
+# Remove RPATH/RUNPATH and unsupported dynamic entries from every JDK .so.
+# termux-elf-cleaner is the primary tool; at API 28 it intentionally keeps
+# DT_RUNPATH, so patchelf is run first to ensure both tags are gone. Then
+# termux-elf-cleaner (when available) removes other unsupported entries and
+# fixes TLS segment alignment. The Python check below asserts both tags are
+# gone and LOAD segments are 16KB aligned.
+if ! command -v patchelf >/dev/null 2>&1; then
+  echo "ERROR: patchelf is required for RPATH/RUNPATH cleanup" >&2
+  exit 1
+fi
+USE_TERMUX_ELF_CLEANER=false
+if command -v termux-elf-cleaner >/dev/null 2>&1; then
+  USE_TERMUX_ELF_CLEANER=true
+fi
+echo "Cleaning JDK shared libraries (termux-elf-cleaner=${USE_TERMUX_ELF_CLEANER})"
+CLEANED_SO_COUNT=0
+while IFS= read -r -d '' so; do
+  patchelf --remove-rpath "$so"
+  if [ "$USE_TERMUX_ELF_CLEANER" = true ]; then
+    termux-elf-cleaner --api-level "$API" --quiet "$so"
+  fi
+  CLEANED_SO_COUNT=$((CLEANED_SO_COUNT + 1))
+done < <(find "$IMAGE_DIR/lib" -type f -name '*.so' -print0)
+echo "Cleaned RPATH/RUNPATH from ${CLEANED_SO_COUNT} JDK shared libraries"
 # Android API 28 dlopen closure check over every shared library in the image.
 python3 - "$TOOLCHAIN" "$IMAGE_DIR" <<'PY'
 import re
@@ -507,6 +548,38 @@ def read_symbols(path):
             strong_undefined.add(strip_version(parts[-1]))
     return defined, strong_undefined
 
+def read_load_alignments(path):
+    aligns = []
+    current = []
+    for line in run_tool([llvm_readelf, "-l", str(path)]).splitlines():
+        if re.match(r"^\s*LOAD\s", line):
+            if current:
+                aligns.append(current[-1])
+            current = line.split()[1:]
+        elif current and re.match(r"^\s+0x", line):
+            current.extend(line.split())
+        elif current:
+            aligns.append(current[-1])
+            current = []
+    if current:
+        aligns.append(current[-1])
+    parsed = []
+    for value in aligns:
+        try:
+            parsed.append(int(value, 0))
+        except ValueError:
+            sys.exit("ERROR: could not parse LOAD alignment for " + str(path) + ": " + value)
+    return parsed
+
+def read_rpath_tags(path):
+    tags = []
+    for line in run_tool([llvm_readelf, "-d", str(path)]).splitlines():
+        if "(RPATH)" in line:
+            tags.append("RPATH")
+        if "(RUNPATH)" in line:
+            tags.append("RUNPATH")
+    return tags
+
 jdk_files = sorted(path for path in image_lib.rglob("*.so") if path.is_file())
 if not jdk_files:
     sys.exit("ERROR: no JDK shared libraries found under " + str(image_lib))
@@ -543,6 +616,21 @@ required = set([
 jdk_names = set(path.name for path in jdk_files)
 missing_required = sorted(required - jdk_names)
 
+bad_load_align = {}
+for path in jdk_files:
+    aligns = read_load_alignments(path)
+    if not aligns:
+        bad_load_align[str(path.relative_to(image_lib))] = ["no LOAD segments"]
+    else:
+        bad = [hex(align) for align in aligns if align < 0x4000]
+        if bad:
+            bad_load_align[str(path.relative_to(image_lib))] = bad
+
+leftover_rpath = {}
+for path in jdk_files:
+    tags = read_rpath_tags(path)
+    if tags:
+        leftover_rpath[str(path.relative_to(image_lib))] = tags
 missing_deps = []
 for path in jdk_files:
     for dep in needed[path]:
@@ -614,9 +702,19 @@ if jvm_undefined_cxx:
     print("ERROR: libjvm.so has undefined C++ symbols:", file=sys.stderr)
     for symbol in sorted(jvm_undefined_cxx):
         print("  " + symbol, file=sys.stderr)
+if bad_load_align:
+    failed = True
+    print("ERROR: JDK shared libraries are not 16KB page aligned (LOAD p_align < 0x4000):", file=sys.stderr)
+    for path in sorted(bad_load_align):
+        print("  " + path + ": " + ", ".join(bad_load_align[path]), file=sys.stderr)
+if leftover_rpath:
+    failed = True
+    print("ERROR: JDK shared libraries still contain DT_RPATH/DT_RUNPATH:", file=sys.stderr)
+    for path in sorted(leftover_rpath):
+        print("  " + path + ": " + ", ".join(leftover_rpath[path]), file=sys.stderr)
 if failed:
     sys.exit(1)
-print("Android API 28 dlopen closure check passed: " + str(len(jdk_files)) + " JDK libraries, " + str(len(sys_files)) + " system libraries")
+print("Android API 28 dlopen closure, RPATH removal, and 16KB LOAD alignment check passed: " + str(len(jdk_files)) + " JDK libraries, " + str(len(sys_files)) + " system libraries")
 PY
 
 if [ -n "${GITHUB_ENV:-}" ]; then
@@ -624,5 +722,7 @@ if [ -n "${GITHUB_ENV:-}" ]; then
     echo "JDK_IMAGE_DIR=$IMAGE_DIR"
     echo "JDK_RELEASE_FILE=$IMAGE_DIR/release"
     echo "JDK_COMMIT=$JDK_COMMIT"
+    echo "BUILD_DATE=$BUILD_DATE"
+    echo "BUILD_TAG=$BUILD_TAG"
   } >> "$GITHUB_ENV"
 fi
