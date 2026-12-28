@@ -20,21 +20,18 @@ SRC_DIR="$WORK_DIR/jdk21u"
 CONF_NAME="android-arm64-$DEBUG_LEVEL"
 BUILD_DIR="$SRC_DIR/build/$CONF_NAME"
 
-# Generic target-prefixed wrappers that point at the API 24 NDK toolchain.
-TOOLS_DIR="$WORK_DIR/toolchain-bin"
-mkdir -p "$TOOLS_DIR"
-ln -sf "$TOOLCHAIN/bin/aarch64-linux-android${API}-clang" "$TOOLS_DIR/$TARGET-clang"
-ln -sf "$TOOLCHAIN/bin/aarch64-linux-android${API}-clang++" "$TOOLS_DIR/$TARGET-clang++"
-ln -sf "$TOOLCHAIN/bin/llvm-ar" "$TOOLS_DIR/$TARGET-ar"
-ln -sf "$TOOLCHAIN/bin/llvm-ranlib" "$TOOLS_DIR/$TARGET-ranlib"
-ln -sf "$TOOLCHAIN/bin/llvm-strip" "$TOOLS_DIR/$TARGET-strip"
-ln -sf "$TOOLCHAIN/bin/llvm-nm" "$TOOLS_DIR/$TARGET-nm"
-ln -sf "$TOOLCHAIN/bin/llvm-objcopy" "$TOOLS_DIR/$TARGET-objcopy"
-ln -sf "$TOOLCHAIN/bin/ld.lld" "$TOOLS_DIR/$TARGET-ld"
-export PATH="$TOOLS_DIR:$PATH"
-export CC="$TARGET-clang" CXX="$TARGET-clang++" AR="$TARGET-ar" \
-  RANLIB="$TARGET-ranlib" STRIP="$TARGET-strip" NM="$TARGET-nm" \
-  OBJCOPY="$TARGET-objcopy" LD="$TARGET-ld"
+# Use the NDK API 24 clang toolchain directly from the NDK bin directory.
+# The NDK wrapper scripts locate clang relative to their own directory, so
+# their paths must not be relocated through symlinks.
+export PATH="$TOOLCHAIN/bin:$PATH"
+export CC="$TOOLCHAIN/bin/aarch64-linux-android${API}-clang"
+export CXX="$TOOLCHAIN/bin/aarch64-linux-android${API}-clang++"
+export AR="$TOOLCHAIN/bin/llvm-ar"
+export RANLIB="$TOOLCHAIN/bin/llvm-ranlib"
+export STRIP="$TOOLCHAIN/bin/llvm-strip"
+export NM="$TOOLCHAIN/bin/llvm-nm"
+export OBJCOPY="$TOOLCHAIN/bin/llvm-objcopy"
+export LD="$TOOLCHAIN/bin/ld.lld"
 
 mkdir -p "$WORK_DIR"
 if [ ! -d "$SRC_DIR/.git" ]; then
