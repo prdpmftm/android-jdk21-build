@@ -253,7 +253,7 @@ with open(path, "w", encoding="utf-8") as f:
 print("elfmacros.h: wrapped ELF64_ST_TYPE define")
 PY
 
-EXTRA_FLAGS="-O2 -fPIC -D__linux__"
+EXTRA_FLAGS="-O2 -fPIC -D__linux__ -DUSE_LIBRARY_BASED_TLS_ONLY"
 EXTRA_CONFIGURE_FLAGS="${EXTRA_CONFIGURE_FLAGS:-}"
 
 # Stage only the desktop headers needed by the build. Copying the individual
@@ -318,6 +318,22 @@ if [ "$MODULES_SIZE" -le 52428800 ]; then
   exit 1
 fi
 echo "JDK image: $IMAGE_DIR (lib/modules = $MODULES_SIZE bytes)"
+
+# Fail if libjvm.so still references unresolved C++ symbols such as
+# Thread::_thr_current; those break dlopen on Android.
+NM_TOOL="$TOOLCHAIN/bin/llvm-nm"
+LIBJVM="$IMAGE_DIR/lib/server/libjvm.so"
+NM_UNDEFINED="$("$NM_TOOL" -D -u "$LIBJVM")"
+UNDEFINED_CXX="$(printf '%s\n' "$NM_UNDEFINED" | awk '{print $NF}' | grep '^_Z' || true)"
+if printf '%s\n' "$UNDEFINED_CXX" | grep -Fqx '_ZN6Thread12_thr_currentE'; then
+  echo "ERROR: Thread::_thr_current is still undefined in $LIBJVM" >&2
+fi
+if [ -n "$UNDEFINED_CXX" ]; then
+  echo "ERROR: $LIBJVM has undefined C++ symbols (_Z*):" >&2
+  printf '%s\n' "$UNDEFINED_CXX" >&2
+  exit 1
+fi
+echo "libjvm.so undefined C++ symbol check passed"
 
 if [ -n "${GITHUB_ENV:-}" ]; then
   {
