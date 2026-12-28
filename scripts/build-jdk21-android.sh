@@ -207,6 +207,28 @@ with open(path, "w", encoding="utf-8") as f:
 print("ps_core.c: guarded core_handle_prstatus for Android")
 PY
 
+python3 - "$SRC_DIR/src/jdk.hotspot.agent/linux/native/libsaproc/ps_proc.c" <<'PY'
+import sys
+
+path = sys.argv[1]
+with open(path, encoding="utf-8") as f:
+    text = f.read()
+
+old = "    int rc = strerror_r(errno, buf, sizeof(buf));\n"
+new = "    int rc = (strerror_r(errno, buf, sizeof(buf)) != NULL) ? 0 : -1;\n"
+
+if new in text:
+    print("ps_proc.c: strerror_r patch already present")
+    sys.exit(0)
+if text.count(old) != 1:
+    sys.exit("ps_proc.c: unexpected strerror_r usage")
+
+text = text.replace(old, new)
+with open(path, "w", encoding="utf-8") as f:
+    f.write(text)
+print("ps_proc.c: handled char* strerror_r for Android")
+PY
+
 EXTRA_FLAGS="-O2 -fPIC -D__linux__"
 EXTRA_CONFIGURE_FLAGS="${EXTRA_CONFIGURE_FLAGS:-}"
 
