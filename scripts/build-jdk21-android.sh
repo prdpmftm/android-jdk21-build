@@ -172,6 +172,41 @@ with open(path, "w", encoding="utf-8") as f:
 print("net_util_md.h: added #include <netinet/in.h>")
 PY
 
+python3 - "$SRC_DIR/src/jdk.hotspot.agent/linux/native/libsaproc/ps_core.c" <<'PY'
+import sys
+
+path = sys.argv[1]
+with open(path, encoding="utf-8") as f:
+    lines = f.readlines()
+
+print("--- ps_core.c lines 180-210 ---")
+for n in range(179, min(210, len(lines))):
+    print(f"{n + 1}: {lines[n]}", end="")
+
+start = next((i for i, line in enumerate(lines)
+              if line.startswith("static bool core_handle_prstatus(")), None)
+if start is None:
+    sys.exit("ps_core.c: core_handle_prstatus not found")
+end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("}")), None)
+if end is None:
+    sys.exit("ps_core.c: end of core_handle_prstatus not found")
+
+body = lines[start + 1:end]
+if any("#if defined(__ANDROID__)" in line for line in body):
+    print("ps_core.c: Android core_handle_prstatus patch already present")
+    sys.exit(0)
+
+body = (["#if defined(__ANDROID__)\n",
+         "   return false;\n",
+         "#else\n"]
+        + body
+        + ["#endif\n"])
+lines[start + 1:end] = body
+with open(path, "w", encoding="utf-8") as f:
+    f.writelines(lines)
+print("ps_core.c: guarded core_handle_prstatus for Android")
+PY
+
 EXTRA_FLAGS="-O2 -fPIC -D__linux__"
 EXTRA_CONFIGURE_FLAGS="${EXTRA_CONFIGURE_FLAGS:-}"
 

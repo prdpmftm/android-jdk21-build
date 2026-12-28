@@ -24,12 +24,12 @@ cat > "$STUB_SRC" <<'EOF'
 void __android_x11_stub(void) {}
 EOF
 
-for lib in X11 Xext Xrender Xrandr Xtst Xt; do
+for lib in X11 Xext Xrender Xrandr Xtst Xt Xi; do
   "$CC" -shared -fPIC -Wl,-soname,"lib${lib}.so" \
     -o "$X11_LIB/lib${lib}.so" "$STUB_SRC"
 done
 
-for lib in X11 Xext Xrender Xrandr Xtst Xt; do
+for lib in X11 Xext Xrender Xrandr Xtst Xt Xi; do
   test -f "$X11_LIB/lib${lib}.so"
 done
 
