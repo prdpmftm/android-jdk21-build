@@ -43,7 +43,7 @@ jobs:
           sudo apt-get install -y \
             autoconf unzip zip libx11-dev libxext-dev libxrender-dev libxrandr-dev \
             libxtst-dev libxt-dev libcups2-dev libfontconfig1-dev libasound2-dev \
-            pkg-config make curl git xz-utils
+            pkg-config make curl git xz-utils clang
 
       - name: Set up Boot JDK 21
         uses: actions/setup-java@v4

@@ -31,6 +31,7 @@ export RANLIB="$TOOLCHAIN/bin/llvm-ranlib"
 export STRIP="$TOOLCHAIN/bin/llvm-strip"
 export NM="$TOOLCHAIN/bin/llvm-nm"
 export OBJCOPY="$TOOLCHAIN/bin/llvm-objcopy"
+export READELF="$TOOLCHAIN/bin/llvm-readelf"
 export LD="$TOOLCHAIN/bin/ld.lld"
 
 mkdir -p "$WORK_DIR"
@@ -68,6 +69,9 @@ bash configure \
   --disable-precompiled-headers \
   --disable-manpages \
   --enable-headless-only=no \
+  CC="$CC" CXX="$CXX" AR="$AR" STRIP="$STRIP" NM="$NM" \
+  OBJCOPY="$OBJCOPY" READELF="$READELF" \
+  BUILD_CC=clang BUILD_CXX=clang++ \
   $EXTRA_CONFIGURE_FLAGS
 
 cd "$BUILD_DIR"
