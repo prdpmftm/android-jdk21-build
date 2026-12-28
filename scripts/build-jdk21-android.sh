@@ -61,6 +61,9 @@ print("--- os_linux.cpp lines 590-630 ---")
 for n in range(589, min(630, len(lines))):
     print(f"{n + 1}: {lines[n]}", end="")
 
+changed = False
+
+# 1. glibc/libpthread version probe
 start = next((i for i, line in enumerate(lines)
               if line.strip() == "void os::Linux::libpthread_init() {"), None)
 if start is None:
@@ -68,32 +71,69 @@ if start is None:
 end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("}")), None)
 if end is None:
     sys.exit("os_linux.cpp: end of libpthread_init not found")
-
 body = lines[start + 1:end]
 if any("#if !defined(__ANDROID__)" in line for line in body):
     print("os_linux.cpp: Android libpthread patch already present")
-    sys.exit(0)
+else:
+    first = next((i for i, line in enumerate(body)
+                  if line.startswith("#if !defined(_CS_GNU_LIBC_VERSION)")), None)
+    if first is None:
+        sys.exit("os_linux.cpp: glibc version check not found")
+    last = max(i for i in range(first, len(body)) if body[i].startswith("#endif"))
+    body = (body[:first]
+            + ["#if !defined(__ANDROID__)\n"]
+            + body[first:last + 1]
+            + ["#else\n",
+               '  os::Linux::set_libc_version("bionic");\n',
+               '  os::Linux::set_libpthread_version("bionic");\n',
+               "#endif\n"]
+            + body[last + 1:])
+    lines[start + 1:end] = body
+    changed = True
+    print("os_linux.cpp: wrapped glibc checks and set bionic version strings")
 
-first = next((i for i, line in enumerate(body)
-              if line.startswith("#if !defined(_CS_GNU_LIBC_VERSION)")), None)
-if first is None:
-    sys.exit("os_linux.cpp: glibc version check not found")
-last = max(i for i in range(first, len(body)) if body[i].startswith("#endif"))
-if last <= first:
-    sys.exit("os_linux.cpp: unexpected libpthread_init layout")
+text = "".join(lines)
 
-body = (body[:first]
-        + ["#if !defined(__ANDROID__)\n"]
-        + body[first:last + 1]
-        + ["#else\n",
-           '  os::Linux::set_libc_version("bionic");\n',
-           '  os::Linux::set_libpthread_version("bionic");\n',
-           "#endif\n"]
-        + body[last + 1:])
-lines[start + 1:end] = body
-with open(path, "w", encoding="utf-8") as f:
-    f.writelines(lines)
-print("os_linux.cpp: wrapped glibc checks and set bionic version strings")
+# 2. dll_path(): bionic has no dlinfo/RTLD_DI_LINKMAP.
+dlinfo_line = "  int res_dli = ::dlinfo(lib, RTLD_DI_LINKMAP, &lmap);\n"
+android_dlinfo = ("#if defined(__ANDROID__)\n"
+                  "  int res_dli = -1;\n"
+                  "#else\n"
+                  "  int res_dli = ::dlinfo(lib, RTLD_DI_LINKMAP, &lmap);\n"
+                  "#endif\n")
+if "#if defined(__ANDROID__)\n  int res_dli = -1;\n" in text:
+    print("os_linux.cpp: dlinfo patch already present")
+elif dlinfo_line in text:
+    text = text.replace(dlinfo_line, android_dlinfo, 1)
+    changed = True
+    print("os_linux.cpp: guarded dlinfo in dll_path")
+else:
+    sys.exit("os_linux.cpp: dlinfo call not found")
+
+# 3. os::loadavg(): bionic has no getloadavg.
+loadavg_old = ("int os::loadavg(double loadavg[], int nelem) {\n"
+               "  return ::getloadavg(loadavg, nelem);\n"
+               "}\n")
+loadavg_new = ("int os::loadavg(double loadavg[], int nelem) {\n"
+               "#if defined(__ANDROID__)\n"
+               "  return -1;\n"
+               "#else\n"
+               "  return ::getloadavg(loadavg, nelem);\n"
+               "#endif\n"
+               "}\n")
+if loadavg_old in text:
+    text = text.replace(loadavg_old, loadavg_new, 1)
+    changed = True
+    print("os_linux.cpp: guarded getloadavg in loadavg")
+elif loadavg_new in text:
+    print("os_linux.cpp: loadavg patch already present")
+else:
+    sys.exit("os_linux.cpp: loadavg implementation not found")
+
+if changed:
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    print("os_linux.cpp: Android patches applied")
 PY
 
 EXTRA_FLAGS="-O2 -fPIC -D__linux__"
