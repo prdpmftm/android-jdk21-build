@@ -380,6 +380,8 @@ PY
 
 EXTRA_FLAGS="-O2 -fPIC -D__linux__"
 EXTRA_CONFIGURE_FLAGS="${EXTRA_CONFIGURE_FLAGS:-}"
+BUILD_DATE="$(TZ=Asia/Shanghai date +%Y-%m-%d)"
+BUILD_TAG="$(TZ=Asia/Shanghai date +%Y%m%d)"
 
 # Stage only the desktop headers needed by the build. Copying the individual
 # directories avoids adding /usr/include, which would put host glibc headers
@@ -398,6 +400,9 @@ bash configure \
   --with-toolchain-type=clang \
   --with-sysroot="$SYSROOT" \
   --with-boot-jdk="$JAVA_HOME" \
+  --with-version-date="$BUILD_DATE" \
+  --with-version-pre="" \
+  --with-version-opt="android-$BUILD_TAG" \
   --with-build-jdk="$JAVA_HOME" \
   --with-jvm-variants=server \
   --with-debug-level="$DEBUG_LEVEL" \
