@@ -454,6 +454,7 @@ from pathlib import Path
 toolchain = Path(sys.argv[1])
 image_lib = Path(sys.argv[2]) / "lib"
 sys_lib_dir = toolchain / "sysroot/usr/lib/aarch64-linux-android/28"
+sys_lib_parent = sys_lib_dir.parent
 llvm_readelf = str(toolchain / "bin/llvm-readelf")
 llvm_nm = str(toolchain / "bin/llvm-nm")
 
@@ -468,6 +469,13 @@ def run_tool(args):
 
 def strip_version(symbol):
     return symbol.split("@", 1)[0]
+
+def is_elf(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read(4) == b"\x7fELF"
+    except OSError:
+        return False
 
 def read_needed(path):
     needed = []
@@ -497,7 +505,16 @@ def read_symbols(path):
 jdk_files = sorted(path for path in image_lib.rglob("*.so") if path.is_file())
 if not jdk_files:
     sys.exit("ERROR: no JDK shared libraries found under " + str(image_lib))
-sys_files = sorted(path for path in sys_lib_dir.glob("*.so") if path.is_file())
+sys_files = []
+for directory in (sys_lib_dir, sys_lib_parent):
+    for path in sorted(directory.glob("*.so")):
+        if not path.is_file():
+            continue
+        if not is_elf(path):
+            print("Skipping non-ELF system library: " + str(path))
+            continue
+        sys_files.append(path)
+sys_files = sorted(set(sys_files))
 if not sys_files:
     sys.exit("ERROR: no system libraries found under " + str(sys_lib_dir))
 
