@@ -12,7 +12,6 @@ DEBUG_LEVEL="${DEBUG_LEVEL:-release}"
 DEPS_PREFIX="${DEPS_PREFIX:-$PWD/deps}"
 WORK_DIR="${WORK_DIR:-$PWD/build}"
 JOBS="${JOBS:-$(nproc)}"
-FREETYPE_PREFIX="${FREETYPE_PREFIX:-$DEPS_PREFIX/freetype}"
 
 : "${JAVA_HOME:?JAVA_HOME must point to the Boot JDK 21}"
 
@@ -56,7 +55,7 @@ bash configure \
   --with-jvm-variants=server \
   --with-debug-level="$DEBUG_LEVEL" \
   --with-native-debug-symbols=external \
-  --with-freetype="$FREETYPE_PREFIX" \
+  --with-freetype=bundled \
   --with-libjpeg=bundled \
   --with-giflib=bundled \
   --with-libpng=bundled \
