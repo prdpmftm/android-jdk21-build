@@ -8,7 +8,7 @@
 
 | 文件 | 职责分工 |
 | --- | --- |
-| `.github/workflows/build-jdk21-android.yml` | 手动 `workflow_dispatch` 流水线（`jdk_tag`、`debug_level`），串联依赖安装、构建、字体注入与校验、双包裁剪/打包、Artifacts 上传及 GitHub Release 自动发布 |
+| `.github/workflows/build-jdk21-android.yml` | 手动 `workflow_dispatch` 流水线（`jdk_tag`、`debug_level`、`profile`），串联依赖安装、构建、字体注入与校验、双包裁剪/打包、Artifacts 上传及 GitHub Release 自动发布 |
 | `scripts/build-jdk21-android.sh` | 核心构建脚本：克隆 `jdk21u`、生成 `pthread`/`rt` 空桩、内联打 bionic 补丁、执行 configure/make images、核查 C2/ZGC、净化 ELF 并执行全量闭环校验 |
 | `scripts/build-x11-stubs-android.sh` | 历史/备用 X11 桩库脚本，当前 headless-only 流程未调用 |
 | `README.md` | **面向下载与 FCL 使用者**：精简呈现选包表、FCL 免解压导入指引、特性摘要与兼容性 |
@@ -18,11 +18,12 @@
 
 修改编译、补丁或打包逻辑时，以下硬性约束绝对不可破坏：
 
-### 工具链与 JVM
+### 工具链、优化档位与 JVM
 - 锁定 **Android NDK r27c**（Clang 18 / LLD 18）与目标平台 **`aarch64-linux-android` API 28**。
 - 保留 HotSpot server VM 的 **C2（`compiler2`）与 ZGC（`zgc`）**，`spec.gmk` 检查不可移除。
 - 维持 OpenJDK 原生 **`-O3`**，不要在 extra C/C++ flags 中强制 `-O2`。
 - 保持 **`--enable-headless-only=yes`**（适配 FCL/Caciocavallo，不引入真实 X11 依赖）。
+- 维护 **`compat`（默认）与 `perf` 双档位隔离**：`compat` 保持 `--with-zlib=bundled` 与原文件名；`perf` 仅启用 `--with-zlib=system`、`-march=armv8.5-a+fp16`、`-fno-plt`、`-flto=thin` + `-fuse-ld=lld`（显式传递 `AR`/`RANLIB`/`NM`，严禁 `-march=armv9-a` 或 SVE/SVE2），且产物与 Release 均须带 `-perf` 标识避免覆盖 `compat`。
 
 ### bionic 兼容与链接
 - `libpthread.a` / `librt.a` 仅以空静态桩供链接，不得产生额外 `DT_NEEDED`。
