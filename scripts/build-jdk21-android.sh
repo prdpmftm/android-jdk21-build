@@ -514,9 +514,9 @@ VERSION_OPT="android-$BUILD_TAG"
 
 if [ "$BUILD_PROFILE" = "perf" ]; then
   ZLIB_MODE="system"
-  EXTRA_CFLAGS="$EXTRA_CFLAGS -march=armv8.5-a+fp16 -fno-plt -fno-strict-aliasing -flto=thin"
-  EXTRA_CXXFLAGS="$EXTRA_CXXFLAGS -march=armv8.5-a+fp16 -fno-plt -fno-strict-aliasing -flto=thin"
-  EXTRA_LDFLAGS="-L$ANDROID_STUBS_DIR/lib -fuse-ld=lld -flto=thin -Wl,--build-id=sha1 -Wl,--undefined-version -Wl,-z,max-page-size=16384"
+  EXTRA_CFLAGS="$EXTRA_CFLAGS -march=armv8.5-a+fp16 -fno-plt -fno-strict-aliasing -fno-omit-frame-pointer"
+  EXTRA_CXXFLAGS="$EXTRA_CXXFLAGS -march=armv8.5-a+fp16 -fno-plt -fno-strict-aliasing -fno-omit-frame-pointer"
+  EXTRA_LDFLAGS="-L$ANDROID_STUBS_DIR/lib -fuse-ld=lld -Wl,--build-id=sha1 -Wl,--undefined-version -Wl,-z,max-page-size=16384"
   VERSION_OPT="android-perf-$BUILD_TAG"
 fi
 echo "Build profile: $BUILD_PROFILE (zlib=$ZLIB_MODE)"
