@@ -33,7 +33,7 @@
 ### 构建档位说明（`compat` vs `perf`）
 
 - **`compat`（默认通用档，文件名不含 `-perf`）**：面向全部 Android API 28+ arm64-v8a 设备，兼容性最佳；不确定设备架构时请直接选此档。
-- **`perf`（高性能优化档，文件名含 `-perf`）**：面向现代中高端与旗舰 SoC 启用底层编译优化，**适用范围**：
+- **`perf`（高性能优化档，文件名含 `-perf`）**：面向现代中高端与旗舰 SoC 启用底层编译优化，并已内置 `SymbolTableSize=131072` 与 `ClassUnloadingWithConcurrentMark=false` 默认值（FCL 无需再手动添加这两个 JVM 参数，仍可通过 `-XX:` 覆盖）。**适用范围**：
   - 联发科天玑 9300 / 9400 / 9500 / 9600 系列
   - 高通骁龙 8 Gen 2 及以上（含骁龙 8 至尊版 / 8 Elite Gen 5）
   - 高通骁龙 7 Gen 1 / 7+ Gen 2 / 7 Gen 3 / 7+ Gen 3 / 7s Gen 3 / 7 Gen 4 及以上

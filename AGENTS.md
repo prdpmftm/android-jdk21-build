@@ -23,7 +23,7 @@
 - 保留 HotSpot server VM 的 **C2（`compiler2`）与 ZGC（`zgc`）**，`spec.gmk` 检查不可移除。
 - 维持 OpenJDK 原生 **`-O3`**，不要在 extra C/C++ flags 中强制 `-O2`。
 - 保持 **`--enable-headless-only=yes`**（适配 FCL/Caciocavallo，不引入真实 X11 依赖）。
-- 维护 **`compat`（默认）与 `perf` 双档位隔离**：`compat` 保持 `--with-zlib=bundled` 与原文件名；`perf` 仅启用 `--with-zlib=system`、`-march=armv8.5-a+fp16`、`-fno-plt`、`-flto=thin` + `-fuse-ld=lld`（显式传递 `AR`/`RANLIB`/`NM`，严禁 `-march=armv9-a` 或 SVE/SVE2），且产物与 Release 均须带 `-perf` 标识避免覆盖 `compat`。
+- 维护 **`compat`（默认）与 `perf` 双档位隔离**：`compat` 保持 `--with-zlib=bundled` 与原文件名；`perf` 仅启用 `--with-zlib=system`、`-march=armv8.5-a+fp16`、`-fno-plt`、`-fno-strict-aliasing`、`-flto=thin` + `-fuse-ld=lld`（显式传递 `AR`/`RANLIB`/`NM`，严禁 `-march=armv9-a` 或 SVE/SVE2），内置可被 `-XX:` 覆盖的 `SymbolTableSize=131072` 与 `ClassUnloadingWithConcurrentMark=false` 默认值，且产物与 Release 均须带 `-perf` 标识避免覆盖 `compat`。
 
 ### bionic 兼容与链接
 - `libpthread.a` / `librt.a` 仅以空静态桩供链接，不得产生额外 `DT_NEEDED`。
