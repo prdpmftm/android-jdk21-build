@@ -16,6 +16,14 @@ on:
         options:
           - release
           - fastdebug
+      profile:
+        description: "Build optimization profile"
+        required: true
+        default: "compat"
+        type: choice
+        options:
+          - compat
+          - perf
 
 permissions:
   contents: write
@@ -28,6 +36,8 @@ env:
   NDK_API: "28"
   JDK_TAG: ${{ inputs.jdk_tag }}
   DEBUG_LEVEL: ${{ inputs.debug_level }}
+  BUILD_PROFILE: ${{ inputs.profile }}
+  PROFILE_SUFFIX: ${{ inputs.profile == 'perf' && '-perf' || '' }}
 
 jobs:
   build:
@@ -231,7 +241,7 @@ jobs:
           done
           rm -rf "$FC_CHECK_DIR"
 
-          OUT_TAR="$DIST/jdk21-android-arm64-${DEBUG_LEVEL}.tar.xz"
+          OUT_TAR="$DIST/jdk21-android-arm64${PROFILE_SUFFIX}-${DEBUG_LEVEL}.tar.xz"
           tar -C "$STAGE_DIR" -cJf "$OUT_TAR" $(ls -A "$STAGE_DIR")
           TAR_LIST="$(tar -tJf "$OUT_TAR")"
           if grep -q '^\./' <<<"$TAR_LIST"; then
@@ -252,7 +262,7 @@ jobs:
           rm -rf "$JRE_DIR/jmods" "$JRE_DIR/demo" "$JRE_DIR/man" "$JRE_DIR/include"
           rm -f "$JRE_DIR/lib/src.zip" "$JRE_DIR/lib/ct.sym"
           find "$JRE_DIR/bin" -mindepth 1 -maxdepth 1 ! -name java ! -name keytool -exec rm -rf {} +
-          OUT_JRE_TAR="$DIST/jre21-android-arm64-${DEBUG_LEVEL}.tar.xz"
+          OUT_JRE_TAR="$DIST/jre21-android-arm64${PROFILE_SUFFIX}-${DEBUG_LEVEL}.tar.xz"
           tar -C "$JRE_DIR" -cJf "$OUT_JRE_TAR" $(ls -A "$JRE_DIR")
           JRE_TAR_LIST="$(tar -tJf "$OUT_JRE_TAR")"
           if grep -q '^\./' <<<"$JRE_TAR_LIST"; then
@@ -286,35 +296,35 @@ jobs:
             exit 1
           fi
           cp "$JDK_IMAGE_DIR/release" "$SYMBOLS/release"
-          tar -czf "$DIST/jdk21-android-arm64-${DEBUG_LEVEL}-symbols.tar.gz" -C "$STAGE" symbols
+          tar -czf "$DIST/jdk21-android-arm64${PROFILE_SUFFIX}-${DEBUG_LEVEL}-symbols.tar.gz" -C "$STAGE" symbols
           (cd "$DIST" && sha256sum \
-            "jre21-android-arm64-${DEBUG_LEVEL}.tar.xz" \
-            "jdk21-android-arm64-${DEBUG_LEVEL}.tar.xz" \
-            "jdk21-android-arm64-${DEBUG_LEVEL}-symbols.tar.gz" > SHA256SUMS.txt)
+            "jre21-android-arm64${PROFILE_SUFFIX}-${DEBUG_LEVEL}.tar.xz" \
+            "jdk21-android-arm64${PROFILE_SUFFIX}-${DEBUG_LEVEL}.tar.xz" \
+            "jdk21-android-arm64${PROFILE_SUFFIX}-${DEBUG_LEVEL}-symbols.tar.gz" > SHA256SUMS.txt)
           rm -rf "$STAGE"
           ls -lh "$DIST"
 
       - name: Upload runtime
         uses: actions/upload-artifact@v4
         with:
-          name: jdk21-android-arm64-${{ inputs.debug_level }}
-          path: dist/jdk21-android-arm64-${{ inputs.debug_level }}.tar.xz
+          name: jdk21-android-arm64${{ env.PROFILE_SUFFIX }}-${{ inputs.debug_level }}
+          path: dist/jdk21-android-arm64${{ env.PROFILE_SUFFIX }}-${{ inputs.debug_level }}.tar.xz
           retention-days: 14
           if-no-files-found: error
 
       - name: Upload symbols
         uses: actions/upload-artifact@v4
         with:
-          name: jdk21-android-arm64-${{ inputs.debug_level }}-symbols
-          path: dist/jdk21-android-arm64-${{ inputs.debug_level }}-symbols.tar.gz
+          name: jdk21-android-arm64${{ env.PROFILE_SUFFIX }}-${{ inputs.debug_level }}-symbols
+          path: dist/jdk21-android-arm64${{ env.PROFILE_SUFFIX }}-${{ inputs.debug_level }}-symbols.tar.gz
           retention-days: 14
           if-no-files-found: error
 
       - name: Upload JRE
         uses: actions/upload-artifact@v4
         with:
-          name: jre21-android-arm64-${{ inputs.debug_level }}
-          path: dist/jre21-android-arm64-${{ inputs.debug_level }}.tar.xz
+          name: jre21-android-arm64${{ env.PROFILE_SUFFIX }}-${{ inputs.debug_level }}
+          path: dist/jre21-android-arm64${{ env.PROFILE_SUFFIX }}-${{ inputs.debug_level }}.tar.xz
           retention-days: 14
           if-no-files-found: error
 
@@ -325,24 +335,39 @@ jobs:
           set -euo pipefail
           BUILD_DATE="${BUILD_DATE:-$(TZ=Asia/Shanghai date +%Y-%m-%d)}"
           BUILD_TAG="${BUILD_TAG:-$(TZ=Asia/Shanghai date +%Y%m%d)}"
-          TAG="${JDK_TAG}-android-arm64-${BUILD_TAG}-${GITHUB_RUN_NUMBER}"
+          JRE_ARCHIVE="jre21-android-arm64${PROFILE_SUFFIX}-${DEBUG_LEVEL}.tar.xz"
+          JDK_ARCHIVE="jdk21-android-arm64${PROFILE_SUFFIX}-${DEBUG_LEVEL}.tar.xz"
+          SYMBOLS_ARCHIVE="jdk21-android-arm64${PROFILE_SUFFIX}-${DEBUG_LEVEL}-symbols.tar.gz"
+          TAG="${JDK_TAG}-android-arm64${PROFILE_SUFFIX}-${BUILD_TAG}-${GITHUB_RUN_NUMBER}"
+          if [ "$BUILD_PROFILE" = "perf" ]; then
+            RELEASE_TITLE="OpenJDK 21 Android arm64 Perf ${JDK_TAG} (${DEBUG_LEVEL}, ${BUILD_DATE})"
+            PROFILE_DESC="perf（高性能优化档：面向现代中高端与旗舰 SoC）"
+          else
+            RELEASE_TITLE="OpenJDK 21 Android arm64 ${JDK_TAG} (${DEBUG_LEVEL}, ${BUILD_DATE})"
+            PROFILE_DESC="compat（通用稳定档：兼容全部 Android API 28+ arm64-v8a 设备）"
+          fi
           NOTES_FILE="${RUNNER_TEMP:-/tmp}/release-notes.md"
           {
             echo "## OpenJDK 21 Android arm64"
             echo ""
             echo "- **OpenJDK 版本：** ${JDK_TAG}"
+            echo "- **构建档位：** ${PROFILE_DESC}"
             echo "- **构建类型：** ${DEBUG_LEVEL}"
             echo "- **适用架构：** Android arm64-v8a（API 28+，FCL/Caciocavallo headless）"
             echo "- **构建日期：** ${BUILD_DATE}"
             echo ""
             echo "## 下载"
             echo ""
-            echo "- **FCL 用户推荐：** \`jre21-android-arm64-${DEBUG_LEVEL}.tar.xz\` —— 精简 JRE，无需解压，直接导入 FCL。"
-            echo "- \`jdk21-android-arm64-${DEBUG_LEVEL}.tar.xz\` —— 完整 JDK，适合开发、调试或需要完整工具链的场景。"
-            echo "- \`jdk21-android-arm64-${DEBUG_LEVEL}-symbols.tar.gz\` —— 外部调试符号包，普通运行不需要。"
+            echo "- **FCL 用户推荐：** \`${JRE_ARCHIVE}\` —— 精简 JRE，无需解压，直接导入 FCL。"
+            echo "- \`${JDK_ARCHIVE}\` —— 完整 JDK，适合开发、调试或需要完整工具链的场景。"
+            echo "- \`${SYMBOLS_ARCHIVE}\` —— 外部调试符号包，普通运行不需要。"
             echo "- \`SHA256SUMS.txt\` —— 以上压缩包的 SHA-256 校验值。"
             echo ""
             echo "> FCL 用户：下载精简 JRE 包后，在 FCL 的 Java 版本管理里直接选择该 \`.tar.xz\` 文件导入即可，无需解压。"
+            if [ "$BUILD_PROFILE" = "perf" ]; then
+              echo ""
+              echo "> 注意：\`perf\` 档适用于天玑 9300/9400/9500/9600 系列、高通骁龙 8 Gen 2 及以上（含 8 至尊版 / 8 Elite Gen 5）、高通骁龙 7 Gen 1 / 7+ Gen 2 / 7 Gen 3 / 7+ Gen 3 / 7s Gen 3 / 7 Gen 4 及以上；骁龙 7s Gen 2、778G 等 ARMv8.2 老架构设备请使用 \`compat\` 档。"
+            fi
             echo ""
             echo "已验证设备：OPPO Find X9（天玑 MT6993）、一加 Ace 3V（骁龙 SM7675）；FCL 1.3.5.5 + Minecraft 1.21.1 + NeoForge + 81 Mods。"
             echo ""
@@ -354,13 +379,13 @@ jobs:
             echo '```'
           } > "$NOTES_FILE"
           gh release create "$TAG" \
-            "dist/jre21-android-arm64-${DEBUG_LEVEL}.tar.xz" \
-            "dist/jdk21-android-arm64-${DEBUG_LEVEL}.tar.xz" \
-            "dist/jdk21-android-arm64-${DEBUG_LEVEL}-symbols.tar.gz" \
+            "dist/${JRE_ARCHIVE}" \
+            "dist/${JDK_ARCHIVE}" \
+            "dist/${SYMBOLS_ARCHIVE}" \
             "dist/SHA256SUMS.txt" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
-            --title "OpenJDK 21 Android arm64 ${JDK_TAG} (${DEBUG_LEVEL}, ${BUILD_DATE})" \
+            --title "$RELEASE_TITLE" \
             --notes-file "$NOTES_FILE"
 
       - name: Write build summary
@@ -371,6 +396,7 @@ jobs:
             echo ""
             echo "- commit: \`${JDK_COMMIT:-unknown}\`"
             echo "- jdk_tag: \`${JDK_TAG}\`"
+            echo "- profile: \`${BUILD_PROFILE}\`"
             echo "- debug_level: \`${DEBUG_LEVEL}\`"
             echo "- NDK: \`${NDK_VERSION}\`"
             echo ""

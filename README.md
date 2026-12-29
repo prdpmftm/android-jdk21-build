@@ -24,10 +24,20 @@
 
 | 文件 | 用途 |
 | --- | --- |
-| **`jre21-android-arm64-release.tar.xz`** | **FCL 用户推荐**：精简 JRE，无需解压，直接导入 FCL |
-| `jdk21-android-arm64-release.tar.xz` | 完整 JDK，适合开发、调试或需要完整工具链的场景 |
-| `jdk21-android-arm64-release-symbols.tar.gz` | 外部调试符号包，普通运行不需要 |
+| **`jre21-android-arm64-release.tar.xz`** | **FCL 通用推荐（`compat` 档）**：精简 JRE，无需解压，直接导入 FCL |
+| **`jre21-android-arm64-perf-release.tar.xz`** | **FCL 现代中高端/旗舰推荐（`perf` 档）**：启用底层编译优化的精简 JRE，无需解压直接导入 |
+| `jdk21-android-arm64[-perf]-release.tar.xz` | 完整 JDK，适合开发、调试或需要完整工具链的场景 |
+| `jdk21-android-arm64[-perf]-release-symbols.tar.gz` | 外部调试符号包，普通运行不需要 |
 | `SHA256SUMS.txt` | 以上压缩包的 SHA-256 校验值 |
+
+### 构建档位说明（`compat` vs `perf`）
+
+- **`compat`（默认通用档，文件名不含 `-perf`）**：面向全部 Android API 28+ arm64-v8a 设备，兼容性最佳；不确定设备架构时请直接选此档。
+- **`perf`（高性能优化档，文件名含 `-perf`）**：面向现代中高端与旗舰 SoC 启用底层编译优化，**适用范围**：
+  - 联发科天玑 9300 / 9400 / 9500 / 9600 系列
+  - 高通骁龙 8 Gen 2 及以上（含骁龙 8 至尊版 / 8 Elite Gen 5）
+  - 高通骁龙 7 Gen 1 / 7+ Gen 2 / 7 Gen 3 / 7+ Gen 3 / 7s Gen 3 / 7 Gen 4 及以上
+  - **注意**：骁龙 7s Gen 2、778G 等 ARMv8.2 老架构设备**不支持 `perf` 档**，请使用 `compat` 档。
 
 ## 特性摘要
 

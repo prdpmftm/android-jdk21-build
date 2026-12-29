@@ -9,14 +9,27 @@ TARGET="aarch64-linux-android"
 
 JDK_TAG="${JDK_TAG:-jdk-21.0.13.1-ga}"
 DEBUG_LEVEL="${DEBUG_LEVEL:-release}"
+BUILD_PROFILE="${BUILD_PROFILE:-compat}"
 DEPS_PREFIX="${DEPS_PREFIX:-$PWD/deps}"
 WORK_DIR="${WORK_DIR:-$PWD/build}"
 JOBS="${JOBS:-$(nproc)}"
 
+case "$BUILD_PROFILE" in
+  compat|perf) ;;
+  *)
+    echo "ERROR: unsupported BUILD_PROFILE '$BUILD_PROFILE' (expected 'compat' or 'perf')" >&2
+    exit 1
+    ;;
+esac
+
 : "${JAVA_HOME:?JAVA_HOME must point to the Boot JDK 21}"
 
 SRC_DIR="$WORK_DIR/jdk21u"
-CONF_NAME="android-arm64-$DEBUG_LEVEL"
+if [ "$BUILD_PROFILE" = "perf" ]; then
+  CONF_NAME="android-arm64-perf-$DEBUG_LEVEL"
+else
+  CONF_NAME="android-arm64-$DEBUG_LEVEL"
+fi
 BUILD_DIR="$SRC_DIR/build/$CONF_NAME"
 
 # Use the NDK API 28 clang toolchain directly from the NDK bin directory.
@@ -378,10 +391,23 @@ else:
     print("Lib.gmk: disabled libjsound for Android")
 PY
 
-EXTRA_FLAGS="-fPIC -D__linux__"
+EXTRA_CFLAGS="-fPIC -D__linux__"
+EXTRA_CXXFLAGS="-fPIC -D__linux__"
+EXTRA_LDFLAGS="-L$ANDROID_STUBS_DIR/lib -Wl,--build-id=sha1 -Wl,--undefined-version -Wl,-z,max-page-size=16384"
+ZLIB_MODE="bundled"
 EXTRA_CONFIGURE_FLAGS="${EXTRA_CONFIGURE_FLAGS:-}"
 BUILD_DATE="$(TZ=Asia/Shanghai date +%Y-%m-%d)"
 BUILD_TAG="$(TZ=Asia/Shanghai date +%Y%m%d)"
+VERSION_OPT="android-$BUILD_TAG"
+
+if [ "$BUILD_PROFILE" = "perf" ]; then
+  ZLIB_MODE="system"
+  EXTRA_CFLAGS="$EXTRA_CFLAGS -march=armv8.5-a+fp16 -fno-plt -flto=thin"
+  EXTRA_CXXFLAGS="$EXTRA_CXXFLAGS -march=armv8.5-a+fp16 -fno-plt -flto=thin"
+  EXTRA_LDFLAGS="-L$ANDROID_STUBS_DIR/lib -fuse-ld=lld -flto=thin -Wl,--build-id=sha1 -Wl,--undefined-version -Wl,-z,max-page-size=16384"
+  VERSION_OPT="android-perf-$BUILD_TAG"
+fi
+echo "Build profile: $BUILD_PROFILE (zlib=$ZLIB_MODE)"
 
 # Stage only the desktop headers needed by the build. Copying the individual
 # directories avoids adding /usr/include, which would put host glibc headers
@@ -402,7 +428,7 @@ bash configure \
   --with-boot-jdk="$JAVA_HOME" \
   --with-version-date="$BUILD_DATE" \
   --with-version-pre="" \
-  --with-version-opt="android-$BUILD_TAG" \
+  --with-version-opt="$VERSION_OPT" \
   --with-version-build="${GITHUB_RUN_NUMBER:-1}" \
   --with-build-jdk="$JAVA_HOME" \
   --with-jvm-variants=server \
@@ -413,20 +439,20 @@ bash configure \
   --with-giflib=bundled \
   --with-libpng=bundled \
   --with-lcms=bundled \
-  --with-zlib=bundled \
+  --with-zlib="$ZLIB_MODE" \
   --with-alsa-include="$DEP_INC" \
   --with-cups-include="$DEP_INC" \
   --with-fontconfig-include="$DEP_INC" \
   --x-includes="$DEP_INC" \
   --x-libraries="$SYSROOT/usr/lib" \
-  --with-extra-cflags="$EXTRA_FLAGS" \
-  --with-extra-cxxflags="$EXTRA_FLAGS" \
-  --with-extra-ldflags="-L$ANDROID_STUBS_DIR/lib -Wl,--build-id=sha1 -Wl,--undefined-version -Wl,-z,max-page-size=16384" \
+  --with-extra-cflags="$EXTRA_CFLAGS" \
+  --with-extra-cxxflags="$EXTRA_CXXFLAGS" \
+  --with-extra-ldflags="$EXTRA_LDFLAGS" \
   --disable-warnings-as-errors \
   --disable-precompiled-headers \
   --disable-manpages \
   --enable-headless-only=yes \
-  CC="$CC" CXX="$CXX" AR="$AR" STRIP="$STRIP" NM="$NM" \
+  CC="$CC" CXX="$CXX" AR="$AR" RANLIB="$RANLIB" STRIP="$STRIP" NM="$NM" \
   OBJCOPY="$OBJCOPY" READELF="$READELF" \
   BUILD_CC=clang BUILD_CXX=clang++ \
   $EXTRA_CONFIGURE_FLAGS
@@ -491,7 +517,7 @@ while IFS= read -r -d '' so; do
 done < <(find "$IMAGE_DIR/lib" -type f -name '*.so' -print0)
 echo "Cleaned RPATH/RUNPATH from ${CLEANED_SO_COUNT} JDK shared libraries"
 # Android API 28 dlopen closure check over every shared library in the image.
-python3 - "$TOOLCHAIN" "$IMAGE_DIR" <<'PY'
+python3 - "$TOOLCHAIN" "$IMAGE_DIR" "$BUILD_PROFILE" <<'PY'
 import re
 import subprocess
 import sys
@@ -499,6 +525,7 @@ from pathlib import Path
 
 toolchain = Path(sys.argv[1])
 image_lib = Path(sys.argv[2]) / "lib"
+profile = sys.argv[3]
 sys_lib_dir = toolchain / "sysroot/usr/lib/aarch64-linux-android/28"
 sys_lib_parent = sys_lib_dir.parent
 llvm_readelf = str(toolchain / "bin/llvm-readelf")
@@ -616,6 +643,16 @@ required = set([
 jdk_names = set(path.name for path in jdk_files)
 missing_required = sorted(required - jdk_names)
 
+sys_names = set(path.name for path in sys_files)
+perf_missing_sys_libz = False
+perf_missing_zip_libz = False
+if profile == "perf":
+    if "libz.so" not in sys_names:
+        perf_missing_sys_libz = True
+    zip_libs = [path for path in jdk_files if path.name == "libzip.so"]
+    if not zip_libs or not any("libz.so" in needed[path] for path in zip_libs):
+        perf_missing_zip_libz = True
+
 bad_load_align = {}
 for path in jdk_files:
     aligns = read_load_alignments(path)
@@ -678,6 +715,12 @@ if missing_required:
     print("ERROR: required JDK libraries missing:", file=sys.stderr)
     for name in missing_required:
         print("  " + name, file=sys.stderr)
+if perf_missing_sys_libz:
+    failed = True
+    print("ERROR: Android API 28 system libz.so not found under " + str(sys_lib_dir), file=sys.stderr)
+if perf_missing_zip_libz:
+    failed = True
+    print("ERROR: perf profile requires libzip.so to link against Android system libz.so", file=sys.stderr)
 if missing_deps:
     failed = True
     print("ERROR: unresolved DT_NEEDED libraries:", file=sys.stderr)
@@ -714,7 +757,7 @@ if leftover_rpath:
         print("  " + path + ": " + ", ".join(leftover_rpath[path]), file=sys.stderr)
 if failed:
     sys.exit(1)
-print("Android API 28 dlopen closure, RPATH removal, and 16KB LOAD alignment check passed: " + str(len(jdk_files)) + " JDK libraries, " + str(len(sys_files)) + " system libraries")
+print("Android API 28 dlopen closure, RPATH removal, and 16KB LOAD alignment check passed (" + profile + "): " + str(len(jdk_files)) + " JDK libraries, " + str(len(sys_files)) + " system libraries")
 PY
 
 if [ -n "${GITHUB_ENV:-}" ]; then
@@ -724,5 +767,6 @@ if [ -n "${GITHUB_ENV:-}" ]; then
     echo "JDK_COMMIT=$JDK_COMMIT"
     echo "BUILD_DATE=$BUILD_DATE"
     echo "BUILD_TAG=$BUILD_TAG"
+    echo "BUILD_PROFILE=$BUILD_PROFILE"
   } >> "$GITHUB_ENV"
 fi

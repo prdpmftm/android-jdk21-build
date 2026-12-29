@@ -8,6 +8,7 @@
 
 - `jdk_tag`：OpenJDK 21 标签，默认 `jdk-21.0.13.1-ga`
 - `debug_level`：`release` 或 `fastdebug`
+- `profile`：`compat`（默认通用稳定档）或 `perf`（现代中高端/旗舰 SoC 高性能优化档）
 
 工作流文件：[.github/workflows/build-jdk21-android.yml](.github/workflows/build-jdk21-android.yml)
 
@@ -21,11 +22,21 @@
 | 目标平台 | Android arm64-v8a（`aarch64-linux-android`），API 28+（构建目标 API 28） |
 | 工具链 | Android NDK r27c / Clang 18（LLD 18） |
 | JVM | HotSpot server VM；保留 C2 JIT 与 ZGC（含 Generational ZGC 支持） |
-| 编译优化 | 默认 `release`、headless-only；OpenJDK 原生 `-O3`（不额外强制 `-O2`） |
+| 编译优化 | 默认 `release`、headless-only；OpenJDK 原生 `-O3`（不额外强制 `-O2`）；支持 `compat` / `perf` 双档位 |
 | 内存页对齐 | `-Wl,-z,max-page-size=16384`；全量校验 LOAD `p_align >= 0x4000` |
 | ELF 净化 | termux-elf-cleaner + patchelf 移除 DT_RPATH / DT_RUNPATH |
-| 产物包 | `jre21-android-arm64-release.tar.xz`（FCL 推荐）、`jdk21-android-arm64-release.tar.xz`（完整 JDK）、`jdk21-android-arm64-release-symbols.tar.gz`、`SHA256SUMS.txt` |
+| 产物包 | `compat` 档：`jre21-android-arm64-release.tar.xz`、`jdk21-android-arm64-release.tar.xz`、`jdk21-android-arm64-release-symbols.tar.gz`；`perf` 档在架构段后追加 `-perf`（如 `jre21-android-arm64-perf-release.tar.xz`）；均附带 `SHA256SUMS.txt` |
 | 归档结构 | 扁平 `.tar.xz`，根目录直接是 `bin/`、`lib/`、`release` 等 |
+
+## 优化档位对比（`compat` vs `perf`）
+
+| 维度 | `compat`（默认） | `perf`（高性能优化档） |
+| --- | --- | --- |
+| 适用设备 | 全部 Android API 28+ arm64-v8a（含骁龙 7s Gen 2、778G 等 ARMv8.2 设备） | 天玑 9300/9400/9500/9600、骁龙 8 Gen 2 及以上（含 8 至尊版 / 8 Elite Gen 5）、骁龙 7 Gen 1 / 7+ Gen 2 / 7 Gen 3 / 7+ Gen 3 / 7s Gen 3 / 7 Gen 4 及以上 |
+| zlib | `--with-zlib=bundled` | `--with-zlib=system`（链接 Android 系统 `libz.so`，ELF 闭环校验确认 `libzip.so` 依赖 `libz.so`） |
+| EXTRA C/C++ flags | `-fPIC -D__linux__` | `-fPIC -D__linux__ -march=armv8.5-a+fp16 -fno-plt -flto=thin`（不使用 `-march=armv9-a` 或 SVE/SVE2，兼容 ARMv8.7-A 骁龙 8 至尊版 Oryon Gen 2） |
+| EXTRA ldflags | `-L$ANDROID_STUBS_DIR/lib -Wl,--build-id=sha1 -Wl,--undefined-version -Wl,-z,max-page-size=16384` | 同左并追加 `-fuse-ld=lld -flto=thin`（显式传 `AR=llvm-ar`、`RANLIB=llvm-ranlib`、`NM=llvm-nm`） |
+| 版本后缀 / 产物命名 | `android-<date>` / 无 `-perf` | `android-perf-<date>` / 文件名与 Release Tag 含 `-perf` |
 
 ## 已实测环境
 
@@ -38,20 +49,20 @@
 
 - **源码底座**：OpenJDK 21u，默认标签 `jdk-21.0.13.1-ga`；版本号使用 `GITHUB_RUN_NUMBER` 作为 build 字段。
 - **工具链**：Android NDK r27c / Clang 18 / LLD 18，目标 API 28。
-- **性能优化**：从 extra C/C++ flags 移除 `-O2`，恢复 OpenJDK/HotSpot 原生 `-O3`；未加入设备特定 `-mcpu` 或高风险 ThinLTO。
+- **性能优化**：从 extra C/C++ flags 移除 `-O2`，恢复 OpenJDK/HotSpot 原生 `-O3`；`compat` 档保持通用兼容，`perf` 档按需启用 `--with-zlib=system`、`-march=armv8.5-a+fp16`、`-fno-plt` 与 ThinLTO（`-flto=thin` + `-fuse-ld=lld`）。
 - **16KB 内存页适配**：extra ldflags 加入 `-Wl,-z,max-page-size=16384`；ELF 校验全量检查所有 JDK `.so` 的 LOAD 段 `p_align >= 0x4000`。
 - **ELF 净化**：打包前使用 termux-elf-cleaner（API 28）与 patchelf 清理 DT_RPATH / DT_RUNPATH，并断言无残留。
 - **ZGC / C2**：configure 默认编入 server VM 的 C2 与 ZGC（含 Generational ZGC 支持），构建时读取 `spec.gmk` 确认未被禁用。
 - **Headless**：`--enable-headless-only=yes`，适配 FCL 的 Caciocavallo headless 运行方式，不依赖真实 X11。
 - **bionic 修复**：AArch64 TLS helper、`__xpg_strerror_r`、`os_linux.cpp`、libnet、libsaproc 等兼容补丁保留；`libfontmanager.so` 显式链接 `-lawt_headless`。
 - **字体**：内置 DejaVu 字体作为必选保底，并添加 `/system/fonts/NotoSansCJK-Regular.ttc` 作为 CJK 回退；避免 `Fontconfig head is null`。
-- **闭环校验**：全量 Android API 28 ELF 闭环校验，检查 DT_NEEDED、强未定义符号、RPATH/RUNPATH 与 16KB LOAD 对齐。
+- **闭环校验**：全量 Android API 28 ELF 闭环校验，检查 DT_NEEDED、强未定义符号、RPATH/RUNPATH 与 16KB LOAD 对齐；`perf` 档额外验证 NDK API 28 `libz.so` 存在且被 `libzip.so` 链接。
 - **双包交付**：完整 JDK 包保留全部开发内容；FCL 精简 JRE 移除了非运行时文件，详见下文。
 - **归档结构**：扁平 `.tar.xz`；共享库依赖通过自身 DT_NEEDED 解析。
 
 ## configure 关键参数
 
-`EXTRA_FLAGS="-fPIC -D__linux__"`；关键参数如下（完整参数见 [scripts/build-jdk21-android.sh](scripts/build-jdk21-android.sh)）：
+默认（`compat`）`EXTRA_CFLAGS`/`EXTRA_CXXFLAGS="-fPIC -D__linux__"`、`ZLIB_MODE="bundled"`；`perf` 档追加 `-march=armv8.5-a+fp16 -fno-plt -flto=thin`、ldflags 追加 `-fuse-ld=lld -flto=thin` 且 `ZLIB_MODE="system"`。关键参数如下（完整参数见 [scripts/build-jdk21-android.sh](scripts/build-jdk21-android.sh)）：
 
 ```bash
 bash configure \
@@ -62,7 +73,7 @@ bash configure \
   --with-boot-jdk="$JAVA_HOME" \
   --with-version-date="$BUILD_DATE" \
   --with-version-pre="" \
-  --with-version-opt="android-$BUILD_TAG" \
+  --with-version-opt="$VERSION_OPT" \
   --with-version-build="${GITHUB_RUN_NUMBER:-1}" \
   --with-build-jdk="$JAVA_HOME" \
   --with-jvm-variants=server \
@@ -73,19 +84,22 @@ bash configure \
   --with-giflib=bundled \
   --with-libpng=bundled \
   --with-lcms=bundled \
-  --with-zlib=bundled \
+  --with-zlib="$ZLIB_MODE" \
   --with-alsa-include="$DEP_INC" \
   --with-cups-include="$DEP_INC" \
   --with-fontconfig-include="$DEP_INC" \
   --x-includes="$DEP_INC" \
   --x-libraries="$SYSROOT/usr/lib" \
-  --with-extra-cflags="$EXTRA_FLAGS" \
-  --with-extra-cxxflags="$EXTRA_FLAGS" \
-  --with-extra-ldflags="-L$ANDROID_STUBS_DIR/lib -Wl,--build-id=sha1 -Wl,--undefined-version -Wl,-z,max-page-size=16384" \
+  --with-extra-cflags="$EXTRA_CFLAGS" \
+  --with-extra-cxxflags="$EXTRA_CXXFLAGS" \
+  --with-extra-ldflags="$EXTRA_LDFLAGS" \
   --disable-warnings-as-errors \
   --disable-precompiled-headers \
   --disable-manpages \
-  --enable-headless-only=yes
+  --enable-headless-only=yes \
+  CC="$CC" CXX="$CXX" AR="$AR" RANLIB="$RANLIB" STRIP="$STRIP" NM="$NM" \
+  OBJCOPY="$OBJCOPY" READELF="$READELF" \
+  BUILD_CC=clang BUILD_CXX=clang++
 ```
 
 CC/CXX/AR/RANLIB/STRIP/NM/OBJCOPY/READELF 等由 NDK r27c 工具链设置；configure 默认启用 ZGC 与 C2，构建脚本会检查 `spec.gmk` 中的 `JVM_FEATURES_server`。
