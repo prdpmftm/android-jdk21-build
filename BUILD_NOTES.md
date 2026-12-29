@@ -36,7 +36,7 @@
 | zlib | `--with-zlib=bundled` | `--with-zlib=system`（链接 Android 系统 `libz.so`，ELF 闭环校验确认 `libzip.so` 依赖 `libz.so`） |
 | EXTRA C/C++ flags | `-fPIC -D__linux__` | `-fPIC -D__linux__ -march=armv8.5-a+fp16 -fno-plt -fno-strict-aliasing -flto=thin`（不使用 `-march=armv9-a` 或 SVE/SVE2，兼容 ARMv8.7-A 骁龙 8 至尊版 Oryon Gen 2） |
 | EXTRA ldflags | `-L$ANDROID_STUBS_DIR/lib -Wl,--build-id=sha1 -Wl,--undefined-version -Wl,-z,max-page-size=16384` | 同左并追加 `-fuse-ld=lld -flto=thin`（显式传 `AR=llvm-ar`、`RANLIB=llvm-ranlib`、`NM=llvm-nm`） |
-| HotSpot 内置默认值 | OpenJDK 上游默认 | 补丁内置 `SymbolTableSize=131072`（`defaultSymbolTableSize`）与 `ClassUnloadingWithConcurrentMark=false`（保留 `-XX:` 命令行覆盖能力，FCL 无需手动添加） |
+| HotSpot 内置默认值 | OpenJDK 上游默认 | 补丁内置 `SymbolTableSize=131072`（`defaultSymbolTableSize`）与 `ClassUnloadingWithConcurrentMark=false`（保留 `-XX:` 命令行覆盖能力；FCL 只需填写 `-Xms2048m -Xmx4096m`，不要加 `-XX:MaxGCPauseMillis=20`） |
 | 版本后缀 / 产物命名 | `android-<date>` / 无 `-perf` | `android-perf-<date>` / 文件名与 Release Tag 含 `-perf` |
 
 ## 已实测环境
@@ -50,7 +50,7 @@
 
 - **源码底座**：OpenJDK 21u，默认标签 `jdk-21.0.13.1-ga`；版本号使用 `GITHUB_RUN_NUMBER` 作为 build 字段。
 - **工具链**：Android NDK r27c / Clang 18 / LLD 18，目标 API 28。
-- **性能优化**：从 extra C/C++ flags 移除 `-O2`，恢复 OpenJDK/HotSpot 原生 `-O3`；`compat` 档保持通用兼容，`perf` 档按需启用 `--with-zlib=system`、`-march=armv8.5-a+fp16`、`-fno-plt`、`-fno-strict-aliasing` 与 ThinLTO（`-flto=thin` + `-fuse-ld=lld`），并在 HotSpot 源码中内置 `SymbolTableSize=131072` 与 `ClassUnloadingWithConcurrentMark=false` 默认值（FCL 无需再手动传参，仍支持 `-XX:` 覆盖）。
+- **性能优化**：从 extra C/C++ flags 移除 `-O2`，恢复 OpenJDK/HotSpot 原生 `-O3`；`compat` 档保持通用兼容，`perf` 档按需启用 `--with-zlib=system`、`-march=armv8.5-a+fp16`、`-fno-plt`、`-fno-strict-aliasing` 与 ThinLTO（`-flto=thin` + `-fuse-ld=lld`），并在 HotSpot 源码中内置 `SymbolTableSize=131072` 与 `ClassUnloadingWithConcurrentMark=false` 默认值（仍支持 `-XX:` 覆盖；FCL 只需填写 `-Xms2048m -Xmx4096m`，不要加 `-XX:MaxGCPauseMillis=20`）。
 - **16KB 内存页适配**：extra ldflags 加入 `-Wl,-z,max-page-size=16384`；ELF 校验全量检查所有 JDK `.so` 的 LOAD 段 `p_align >= 0x4000`。
 - **ELF 净化**：打包前使用 termux-elf-cleaner（API 28）与 patchelf 清理 DT_RPATH / DT_RUNPATH，并断言无残留。
 - **ZGC / C2**：configure 默认编入 server VM 的 C2 与 ZGC（含 Generational ZGC 支持），构建时读取 `spec.gmk` 确认未被禁用。
