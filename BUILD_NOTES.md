@@ -11,7 +11,7 @@
 
 工作流文件：[.github/workflows/build-jdk21-android.yml](.github/workflows/build-jdk21-android.yml)
 
-流程：安装依赖与 termux-elf-cleaner → 安装 Boot JDK 21 → 安装 Android NDK r27c → 构建 FreeType → configure/make images → 清理 ELF → 全量 ELF 闭环校验 → 打包 JDK/精简 JRE/符号包 → 上传 Artifacts → 使用内置 GITHUB_TOKEN 发布 GitHub Release。
+流程：安装依赖与 termux-elf-cleaner → 安装 Boot JDK 21 → 安装 Android NDK r27c → configure/make images → 清理 ELF → 全量 ELF 闭环校验 → 打包 JDK/精简 JRE/符号包 → 上传 Artifacts → 使用内置 GITHUB_TOKEN 发布 GitHub Release。
 
 ## 构建规格
 
@@ -165,5 +165,4 @@ DejaVu 字体来自打包阶段复制到 `lib/fonts/` 的 `DejaVuSans.ttf`、`De
 ## 相关文件
 
 - [scripts/build-jdk21-android.sh](scripts/build-jdk21-android.sh)
-- [scripts/build-freetype-android.sh](scripts/build-freetype-android.sh)
 - [.github/workflows/build-jdk21-android.yml](.github/workflows/build-jdk21-android.yml)
