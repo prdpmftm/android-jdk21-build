@@ -76,11 +76,6 @@ jobs:
           rm -f /tmp/android-ndk-r27c-linux.zip
           test -x "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android${NDK_API}-clang"
 
-      - name: Build FreeType 2.13.2 for Android arm64
-        run: bash scripts/build-freetype-android.sh
-        env:
-          FREETYPE_VERSION: "2.13.2"
-
       - name: Build OpenJDK 21 for Android arm64
         run: bash scripts/build-jdk21-android.sh
 
