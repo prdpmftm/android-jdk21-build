@@ -34,8 +34,8 @@
 | --- | --- | --- |
 | 适用设备 | 全部 Android API 28+ arm64-v8a（含骁龙 7s Gen 2、778G 等 ARMv8.2 设备） | 天玑 9300/9400/9500/9600、骁龙 8 Gen 2 及以上（含 8 至尊版 / 8 Elite Gen 5）、骁龙 7 Gen 1 / 7+ Gen 2 / 7 Gen 3 / 7+ Gen 3 / 7s Gen 3 / 7 Gen 4 及以上 |
 | zlib | `--with-zlib=bundled` | `--with-zlib=system`（链接 Android 系统 `libz.so`，ELF 闭环校验确认 `libzip.so` 依赖 `libz.so`） |
-| EXTRA C/C++ flags | `-fPIC -D__linux__` | `-fPIC -D__linux__ -march=armv8.5-a+fp16 -fno-plt -fno-strict-aliasing -flto=thin`（不使用 `-march=armv9-a` 或 SVE/SVE2，兼容 ARMv8.7-A 骁龙 8 至尊版 Oryon Gen 2） |
-| EXTRA ldflags | `-L$ANDROID_STUBS_DIR/lib -Wl,--build-id=sha1 -Wl,--undefined-version -Wl,-z,max-page-size=16384` | 同左并追加 `-fuse-ld=lld -flto=thin`（显式传 `AR=llvm-ar`、`RANLIB=llvm-ranlib`、`NM=llvm-nm`） |
+| EXTRA C/C++ flags | `-fPIC -D__linux__` | `-fPIC -D__linux__ -march=armv8.5-a+fp16 -fno-plt -fno-strict-aliasing -fno-omit-frame-pointer`（已移除 `-flto=thin` 以排查 OPPO Find X9 上 `SymbolTable::clean_dead_entries` `je_free` 崩溃；不使用 `-march=armv9-a` 或 SVE/SVE2，兼容 ARMv8.7-A 骁龙 8 至尊版 Oryon Gen 2） |
+| EXTRA ldflags | `-L$ANDROID_STUBS_DIR/lib -Wl,--build-id=sha1 -Wl,--undefined-version -Wl,-z,max-page-size=16384` | 同左并追加 `-fuse-ld=lld`（显式传 `AR=llvm-ar`、`RANLIB=llvm-ranlib`、`NM=llvm-nm`；已移除 `-flto=thin`） |
 | HotSpot 内置默认值 | OpenJDK 上游默认 | 补丁内置 `SymbolTableSize=131072`（`defaultSymbolTableSize`）与 `ClassUnloadingWithConcurrentMark=false`（保留 `-XX:` 命令行覆盖能力；FCL 只需填写 `-Xms2048m -Xmx4096m`，不要加 `-XX:MaxGCPauseMillis=20`） |
 | 版本后缀 / 产物命名 | `android-<date>` / 无 `-perf` | `android-perf-<date>` / 文件名与 Release Tag 含 `-perf` |
 
@@ -50,7 +50,7 @@
 
 - **源码底座**：OpenJDK 21u，默认标签 `jdk-21.0.13.1-ga`；版本号使用 `GITHUB_RUN_NUMBER` 作为 build 字段。
 - **工具链**：Android NDK r27c / Clang 18 / LLD 18，目标 API 28。
-- **性能优化**：从 extra C/C++ flags 移除 `-O2`，恢复 OpenJDK/HotSpot 原生 `-O3`；`compat` 档保持通用兼容，`perf` 档按需启用 `--with-zlib=system`、`-march=armv8.5-a+fp16`、`-fno-plt`、`-fno-strict-aliasing` 与 ThinLTO（`-flto=thin` + `-fuse-ld=lld`），并在 HotSpot 源码中内置 `SymbolTableSize=131072` 与 `ClassUnloadingWithConcurrentMark=false` 默认值（仍支持 `-XX:` 覆盖；FCL 只需填写 `-Xms2048m -Xmx4096m`，不要加 `-XX:MaxGCPauseMillis=20`）。
+- **性能优化**：从 extra C/C++ flags 移除 `-O2`，恢复 OpenJDK/HotSpot 原生 `-O3`；`compat` 档保持通用兼容，`perf` 档按需启用 `--with-zlib=system`、`-march=armv8.5-a+fp16`、`-fno-plt`、`-fno-strict-aliasing`、`-fno-omit-frame-pointer` 与 `-fuse-ld=lld`（为解决 `SymbolTable::clean_dead_entries` `je_free` 崩溃排查已移除 `-flto=thin`），并在 HotSpot 源码中内置 `SymbolTableSize=131072` 与 `ClassUnloadingWithConcurrentMark=false` 默认值（仍支持 `-XX:` 覆盖；FCL 只需填写 `-Xms2048m -Xmx4096m`，不要加 `-XX:MaxGCPauseMillis=20`）。
 - **16KB 内存页适配**：extra ldflags 加入 `-Wl,-z,max-page-size=16384`；ELF 校验全量检查所有 JDK `.so` 的 LOAD 段 `p_align >= 0x4000`。
 - **ELF 净化**：打包前使用 termux-elf-cleaner（API 28）与 patchelf 清理 DT_RPATH / DT_RUNPATH，并断言无残留。
 - **ZGC / C2**：configure 默认编入 server VM 的 C2 与 ZGC（含 Generational ZGC 支持），构建时读取 `spec.gmk` 确认未被禁用。
@@ -63,7 +63,7 @@
 
 ## configure 关键参数
 
-默认（`compat`）`EXTRA_CFLAGS`/`EXTRA_CXXFLAGS="-fPIC -D__linux__"`、`ZLIB_MODE="bundled"`；`perf` 档追加 `-march=armv8.5-a+fp16 -fno-plt -fno-strict-aliasing -flto=thin`、ldflags 追加 `-fuse-ld=lld -flto=thin` 且 `ZLIB_MODE="system"`。关键参数如下（完整参数见 [scripts/build-jdk21-android.sh](scripts/build-jdk21-android.sh)）：
+默认（`compat`）`EXTRA_CFLAGS`/`EXTRA_CXXFLAGS="-fPIC -D__linux__"`、`ZLIB_MODE="bundled"`；`perf` 档追加 `-march=armv8.5-a+fp16 -fno-plt -fno-strict-aliasing -fno-omit-frame-pointer`、ldflags 追加 `-fuse-ld=lld`（不含 `-flto=thin`）且 `ZLIB_MODE="system"`。关键参数如下（完整参数见 [scripts/build-jdk21-android.sh](scripts/build-jdk21-android.sh)）：
 
 ```bash
 bash configure \
