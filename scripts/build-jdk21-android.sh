@@ -391,6 +391,118 @@ else:
     print("Lib.gmk: disabled libjsound for Android")
 PY
 
+if [ "$BUILD_PROFILE" = "perf" ]; then
+  # Built-in HotSpot defaults for perf profile (overridable via -XX: flags):
+  #   - SymbolTableSize=131072
+  #   - ClassUnloadingWithConcurrentMark=false
+  python3 - "$SRC_DIR" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+src = Path(sys.argv[1])
+hotspot_share = src / "src/hotspot/share"
+priority_files = [
+    hotspot_share / "runtime/globals.hpp",
+    hotspot_share / "gc/shared/gc_globals.hpp",
+]
+seen = set()
+candidates = []
+for p in priority_files + sorted(hotspot_share.rglob("*globals*.hpp")):
+    if p.is_file() and p not in seen:
+        seen.add(p)
+        candidates.append(p)
+
+if not candidates:
+    sys.exit("ERROR: no HotSpot globals headers found under " + str(hotspot_share))
+
+def find_unique(pattern, label):
+    hits = []
+    for path in candidates:
+        text = path.read_text(encoding="utf-8")
+        for m in pattern.finditer(text):
+            hits.append((path, text, m))
+    if len(hits) != 1:
+        sys.exit(f"ERROR: expected exactly 1 match for {label}, found {len(hits)}")
+    return hits[0]
+
+# 1. SymbolTableSize -> default 131072 (keep product macro & -XX: overrideability)
+sym_macro_re = re.compile(
+    r"^([ \t]*product\(\s*uintx\s*,\s*SymbolTableSize\s*,\s*)([A-Za-z0-9_]+)(\s*,.*)$",
+    re.M,
+)
+sym_path, sym_text, sym_match = find_unique(sym_macro_re, "SymbolTableSize")
+sym_rel = sym_path.relative_to(src)
+sym_default = sym_match.group(2)
+
+if sym_default == "defaultSymbolTableSize":
+    const_re = re.compile(
+        r"^([ \t]*const\s+size_t\s+defaultSymbolTableSize\s*=\s*)(\d+)(\s*;.*)$",
+        re.M,
+    )
+    const_matches = list(const_re.finditer(sym_text))
+    if len(const_matches) != 1:
+        sys.exit(f"ERROR: expected 1 defaultSymbolTableSize definition in {sym_rel}, found {len(const_matches)}")
+    cm = const_matches[0]
+    old_line = cm.group(0)
+    if cm.group(2) == "131072":
+        print(f"{sym_rel}: defaultSymbolTableSize already patched: {old_line}")
+    else:
+        tail = cm.group(3).replace("2^15", "2^17")
+        new_line = f"{cm.group(1)}131072{tail}"
+        sym_text = sym_text[:cm.start()] + new_line + sym_text[cm.end():]
+        sym_path.write_text(sym_text, encoding="utf-8")
+        print(f"{sym_rel}: SymbolTableSize default patched:")
+        print(f"  BEFORE: {old_line}")
+        print(f"  AFTER:  {new_line}")
+    print(f"  MACRO:  {sym_match.group(0)}")
+elif sym_default.isdigit():
+    old_line = sym_match.group(0)
+    if sym_default == "131072":
+        print(f"{sym_rel}: SymbolTableSize already patched: {old_line}")
+    else:
+        new_line = f"{sym_match.group(1)}131072{sym_match.group(3)}"
+        sym_text = sym_text[:sym_match.start()] + new_line + sym_text[sym_match.end():]
+        sym_path.write_text(sym_text, encoding="utf-8")
+        print(f"{sym_rel}: SymbolTableSize default patched:")
+        print(f"  BEFORE: {old_line}")
+        print(f"  AFTER:  {new_line}")
+else:
+    sys.exit(f"ERROR: unexpected SymbolTableSize default expression '{sym_default}' in {sym_rel}")
+
+# 2. ClassUnloadingWithConcurrentMark -> default false (keep product macro & -XX: overrideability)
+cu_macro_re = re.compile(
+    r"^([ \t]*product\(\s*bool\s*,\s*ClassUnloadingWithConcurrentMark\s*,\s*)(true|false)(\s*,.*)$",
+    re.M,
+)
+cu_path, cu_text, cu_match = find_unique(cu_macro_re, "ClassUnloadingWithConcurrentMark")
+cu_rel = cu_path.relative_to(src)
+old_cu_line = cu_match.group(0)
+if cu_match.group(2) == "false":
+    print(f"{cu_rel}: ClassUnloadingWithConcurrentMark already patched: {old_cu_line}")
+else:
+    new_cu_line = f"{cu_match.group(1)}false{cu_match.group(3)}"
+    cu_text = cu_text[:cu_match.start()] + new_cu_line + cu_text[cu_match.end():]
+    cu_path.write_text(cu_text, encoding="utf-8")
+    print(f"{cu_rel}: ClassUnloadingWithConcurrentMark default patched:")
+    print(f"  BEFORE: {old_cu_line}")
+    print(f"  AFTER:  {new_cu_line}")
+
+# Post-patch verification
+verify_sym = sym_path.read_text(encoding="utf-8")
+if sym_default == "defaultSymbolTableSize":
+    if not re.search(r"^[ \t]*const\s+size_t\s+defaultSymbolTableSize\s*=\s*131072\s*;", verify_sym, re.M):
+        sys.exit(f"ERROR: verification failed for defaultSymbolTableSize=131072 in {sym_rel}")
+else:
+    if not re.search(r"^[ \t]*product\(\s*uintx\s*,\s*SymbolTableSize\s*,\s*131072\s*,", verify_sym, re.M):
+        sys.exit(f"ERROR: verification failed for SymbolTableSize=131072 in {sym_rel}")
+
+verify_cu = cu_path.read_text(encoding="utf-8")
+if not re.search(r"^[ \t]*product\(\s*bool\s*,\s*ClassUnloadingWithConcurrentMark\s*,\s*false\s*,", verify_cu, re.M):
+    sys.exit(f"ERROR: verification failed for ClassUnloadingWithConcurrentMark=false in {cu_rel}")
+PY
+fi
+
 EXTRA_CFLAGS="-fPIC -D__linux__"
 EXTRA_CXXFLAGS="-fPIC -D__linux__"
 EXTRA_LDFLAGS="-L$ANDROID_STUBS_DIR/lib -Wl,--build-id=sha1 -Wl,--undefined-version -Wl,-z,max-page-size=16384"
@@ -402,8 +514,8 @@ VERSION_OPT="android-$BUILD_TAG"
 
 if [ "$BUILD_PROFILE" = "perf" ]; then
   ZLIB_MODE="system"
-  EXTRA_CFLAGS="$EXTRA_CFLAGS -march=armv8.5-a+fp16 -fno-plt -flto=thin"
-  EXTRA_CXXFLAGS="$EXTRA_CXXFLAGS -march=armv8.5-a+fp16 -fno-plt -flto=thin"
+  EXTRA_CFLAGS="$EXTRA_CFLAGS -march=armv8.5-a+fp16 -fno-plt -fno-strict-aliasing -flto=thin"
+  EXTRA_CXXFLAGS="$EXTRA_CXXFLAGS -march=armv8.5-a+fp16 -fno-plt -fno-strict-aliasing -flto=thin"
   EXTRA_LDFLAGS="-L$ANDROID_STUBS_DIR/lib -fuse-ld=lld -flto=thin -Wl,--build-id=sha1 -Wl,--undefined-version -Wl,-z,max-page-size=16384"
   VERSION_OPT="android-perf-$BUILD_TAG"
 fi
