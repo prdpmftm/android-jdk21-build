@@ -391,6 +391,137 @@ else:
     print("Lib.gmk: disabled libjsound for Android")
 PY
 
+# Android 10+ SELinux blocks reading /proc/net/if_inet6; skip that Linux-only
+# probe in IPv6_supported() on Android so IPv6 works whenever AF_INET6 sockets do.
+python3 - "$SRC_DIR" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+src = Path(sys.argv[1])
+priority = [src / "src/java.base/unix/native/libnet/net_util_md.c"]
+seen = set()
+candidates = []
+for p in priority + sorted((src / "src").rglob("net_util_md.c")):
+    if p.is_file() and p not in seen:
+        seen.add(p)
+        candidates.append(p)
+
+if not candidates:
+    sys.exit("ERROR: net_util_md.c not found under " + str(src / "src"))
+
+already_re = re.compile(
+    r"^([ \t]*)(#if\s+defined\(__linux__\)\s*&&\s*!defined\(__ANDROID__\))([ \t]*\n"
+    r"[ \t]*\{[ \t]*\n[ \t]*FILE\s*\*fP\s*=\s*fopen\(\"/proc/net/if_inet6\",\s*\"r\"\);)",
+    re.M,
+)
+target_re = re.compile(
+    r"^([ \t]*)(#ifdef\s+__linux__)([ \t]*\n"
+    r"[ \t]*\{[ \t]*\n[ \t]*FILE\s*\*fP\s*=\s*fopen\(\"/proc/net/if_inet6\",\s*\"r\"\);)",
+    re.M,
+)
+
+patched_hits = []
+target_hits = []
+for path in candidates:
+    text = path.read_text(encoding="utf-8")
+    for m in already_re.finditer(text):
+        patched_hits.append((path, text, m))
+    for m in target_re.finditer(text):
+        target_hits.append((path, text, m))
+
+if len(patched_hits) == 1 and not target_hits:
+    path, text, m = patched_hits[0]
+    rel = path.relative_to(src)
+    line = m.group(1) + m.group(2)
+    print(f"{rel}: Android IPv6 /proc/net/if_inet6 guard already present: {line}")
+elif len(target_hits) == 1 and not patched_hits:
+    path, text, m = target_hits[0]
+    rel = path.relative_to(src)
+    prefix = text[:m.start()]
+    suffix = text[m.end():]
+    if "IPv6_supported" not in prefix or "socket(AF_INET6" not in prefix or "inet_pton" not in suffix:
+        sys.exit(f"ERROR: /proc/net/if_inet6 block in {rel} is not inside expected IPv6_supported() context")
+    old_guard = m.group(1) + m.group(2)
+    new_guard = m.group(1) + "#if defined(__linux__) && !defined(__ANDROID__)"
+    updated = text[:m.start()] + new_guard + m.group(3) + text[m.end():]
+    path.write_text(updated, encoding="utf-8")
+    print(f"{rel}: guarded /proc/net/if_inet6 in IPv6_supported() for Android:")
+    print(f"  BEFORE: {old_guard}")
+    print(f"  AFTER:  {new_guard}")
+else:
+    sys.exit(
+        f"ERROR: expected 1 /proc/net/if_inet6 Linux guard in net_util_md.c "
+        f"(found {len(target_hits)} unpatched, {len(patched_hits)} patched)"
+    )
+
+verify_text = path.read_text(encoding="utf-8")
+if len(list(already_re.finditer(verify_text))) != 1 or list(target_re.finditer(verify_text)):
+    sys.exit(f"ERROR: verification failed for Android IPv6 guard in {rel}")
+PY
+
+# Support FCL's -Dext.net.resolvPath property for DNS SRV queries on Android
+# (falls back to /etc/resolv.conf when unset).
+python3 - "$SRC_DIR" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+src = Path(sys.argv[1])
+priority = [
+    src / "src/java.base/unix/classes/sun/net/dns/ResolverConfigurationImpl.java",
+    src / "src/jdk.naming.dns/unix/classes/sun/net/dns/ResolverConfigurationImpl.java",
+]
+seen = set()
+candidates = []
+for p in priority + sorted((src / "src").rglob("ResolverConfigurationImpl.java")):
+    if p.is_file() and p not in seen and "unix" in p.parts:
+        seen.add(p)
+        candidates.append(p)
+
+if not candidates:
+    sys.exit("ERROR: unix ResolverConfigurationImpl.java not found under " + str(src / "src"))
+
+old_expr = 'new FileReader("/etc/resolv.conf")'
+new_expr = 'new FileReader(System.getProperty("ext.net.resolvPath", "/etc/resolv.conf"))'
+
+already_re = re.compile(r"^.*" + re.escape(new_expr) + r".*$", re.M)
+target_re = re.compile(r"^.*" + re.escape(old_expr) + r".*$", re.M)
+
+patched_hits = []
+target_hits = []
+for path in candidates:
+    text = path.read_text(encoding="utf-8")
+    for m in already_re.finditer(text):
+        patched_hits.append((path, text, m))
+    for m in target_re.finditer(text):
+        target_hits.append((path, text, m))
+
+if len(patched_hits) == 1 and not target_hits:
+    path, text, m = patched_hits[0]
+    rel = path.relative_to(src)
+    print(f"{rel}: ext.net.resolvPath patch already present: {m.group(0).strip()}")
+elif len(target_hits) == 1 and not patched_hits:
+    path, text, m = target_hits[0]
+    rel = path.relative_to(src)
+    old_line = m.group(0)
+    new_line = old_line.replace(old_expr, new_expr, 1)
+    updated = text[:m.start()] + new_line + text[m.end():]
+    path.write_text(updated, encoding="utf-8")
+    print(f"{rel}: enabled -Dext.net.resolvPath fallback for /etc/resolv.conf:")
+    print(f"  BEFORE: {old_line.strip()}")
+    print(f"  AFTER:  {new_line.strip()}")
+else:
+    sys.exit(
+        f"ERROR: expected 1 FileReader(\"/etc/resolv.conf\") occurrence in ResolverConfigurationImpl.java "
+        f"(found {len(target_hits)} unpatched, {len(patched_hits)} patched)"
+    )
+
+verify_text = path.read_text(encoding="utf-8")
+if len(list(already_re.finditer(verify_text))) != 1 or list(target_re.finditer(verify_text)):
+    sys.exit(f"ERROR: verification failed for ext.net.resolvPath patch in {rel}")
+PY
+
 if [ "$BUILD_PROFILE" = "perf" ]; then
   # Built-in HotSpot defaults for perf profile (overridable via -XX: flags):
   #   - SymbolTableSize=131072
