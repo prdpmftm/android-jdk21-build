@@ -28,7 +28,7 @@
 ### bionic 兼容与链接
 - `libpthread.a` / `librt.a` 仅以空静态桩供链接，不得产生额外 `DT_NEEDED`。
 - `libfontmanager.so` 必须显式链接 **`-lawt_headless`**；继续禁用依赖 ALSA 的 **`libjsound`**。
-- 保留现有内联 bionic 补丁（AArch64 TLS helper、`__xpg_strerror_r`、`os_linux.cpp`、`net_util_md.h`、`libsaproc`、`ELF_ST_TYPE` 保护）。
+- 保留现有内联 bionic 补丁（AArch64 TLS helper、`__xpg_strerror_r`、`os_linux.cpp`、`net_util_md.h`、`net_util_md.c` Android 10+ IPv6 探测、`ResolverConfigurationImpl.java` `-Dext.net.resolvPath`、`libsaproc`、`ELF_ST_TYPE` 保护）。
 
 ### ELF 净化、页对齐与闭环校验
 - **16KB 页对齐**：ldflags 必须保留 `-Wl,-z,max-page-size=16384`，全量 JDK `.so` 所有 `LOAD` 段须满足 `p_align >= 0x4000`。

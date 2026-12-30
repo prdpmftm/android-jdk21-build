@@ -167,6 +167,7 @@ DejaVu 字体来自打包阶段复制到 `lib/fonts/` 的 `DejaVuSans.ttf`、`De
 - **`__xpg_strerror_r`**：`libjava/jni_util_md.c` 在 Android 下跳过 glibc 的 `__xpg_strerror_r` 包装，直接调用 bionic `strerror_r`，并按 bionic 的 `char*` 返回类型处理。
 - **`os_linux.cpp` 与 API 28**：用 `#if defined(__ANDROID__)` 保护 glibc/libpthread 版本探测并设置 `bionic` 版本字符串；目标 API 设为 28，以提供 `posix_spawn` 等符号。
 - **AWT / fontmanager**：headless 配置下 `libfontmanager.so` 显式链接 `-lawt_headless`，`libjawt.so` 使用 headless 路径；不再构建依赖 X11 的 `libawt_xawt.so` / `libsplashscreen.so`。
+- **Android 10+ IPv6 与 FCL DNS 解析**：在 `libnet/net_util_md.c` 的 `IPv6_supported()` 中使用 `#if defined(__linux__) && !defined(__ANDROID__)` 跳过受 Android 10+ SELinux 限制的 `/proc/net/if_inet6` 检查，确保 `socket(AF_INET6, ...)` 可用时正常启用 IPv6；在 `sun/net/dns/ResolverConfigurationImpl.java` 中改为 `System.getProperty("ext.net.resolvPath", "/etc/resolv.conf")`，兼容 FCL 传入的 `resolv.conf` 以支持 Minecraft DNS SRV 记录查询。
 - **其他 bionic 兼容补丁**：`elfFile.hpp` / `elfmacros.h` 的 `ELF_ST_TYPE` 保护、`libsaproc` 的 `prstatus_t` / `strerror_r` 处理、`net_util_md.h` 补充 `netinet/in.h` 等。
 
 ## 版本号与双包发布
